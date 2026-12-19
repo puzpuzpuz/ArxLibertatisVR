@@ -397,10 +397,10 @@ private:
 	void destroyUploadBatch(UploadBatch & batch);
 
 	/*
-	 * Command buffers in flight. In VR a frame is submitted in parts (each copy into an OpenXR image is submitted
-	 * before the image is released, about 4 per frame): with only 2 the CPU waited for the GPU within every frame.
+	 * Command buffers in flight. VR consolidates stereo and UI copies into one submit per frame (plus occasional
+	 * desktop present or snapshot submits), so 4 slots avoid mid-frame waits while halving ring buffer memory.
 	 */
-	static constexpr size_t FramesInFlight = 8;
+	static constexpr size_t FramesInFlight = 4;
 	//! Staging memory after which the uploads are submitted early (while loading levels)
 	static constexpr VkDeviceSize MaxPendingUploadSize = VkDeviceSize(64) * 1024 * 1024;
 

@@ -57,6 +57,10 @@ public:
 	[[nodiscard]] virtual const char * getExtension() const = 0;
 	[[nodiscard]] virtual bool isDirect3D11() const = 0;
 	[[nodiscard]] virtual bool isVulkan() const { return false; }
+	//! Whether swapchain images stay acquired until submitFrame() in VRSystem::endFrame()
+	[[nodiscard]] virtual bool defersSwapchainRelease() const { return false; }
+	//! Submit recorded commands before releasing deferred swapchain images in VRSystem::endFrame()
+	virtual void submitFrame() { }
 	//! Usage flags needed for the swapchain images in addition to color attachment and transfer destination
 	[[nodiscard]] virtual XrSwapchainUsageFlags getExtraSwapchainUsage() const { return 0; }
 	

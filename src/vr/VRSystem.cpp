@@ -1013,6 +1013,9 @@ void VRSystem::destroySwapchains() {
 	for(EyeSwapchain & swapchain : m_swapchains) {
 		if(swapchain.handle != XR_NULL_HANDLE) {
 			if(swapchain.acquired) {
+				if(m_graphics && m_graphics->defersSwapchainRelease()) {
+					m_graphics->submitFrame();
+				}
 				releaseSwapchainImage(swapchain);
 			}
 			if(m_graphics) {
@@ -1457,6 +1460,10 @@ void VRSystem::endFrame() {
 	arx_assert(!m_uiActive);
 	m_stereoViews.clear();
 
+	if(m_graphics->defersSwapchainRelease()) {
+		m_graphics->submitFrame();
+	}
+
 	for(size_t eye = 0; eye < EyeCount; eye++) {
 		releaseEyeImage(eye);
 	}
@@ -1563,7 +1570,9 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 			VRPerfTimer copyTimer(VRPerfImageCopy);
 			m_graphics->copyEyeToImage(eye, image);
 		}
-		releaseEyeImage(eye);
+		if(!m_graphics->defersSwapchainRelease()) {
+			releaseEyeImage(eye);
+		}
 	}
 
 	// Show the center of the left eye in the window, cropped to the window aspect ratio
@@ -1618,6 +1627,9 @@ void VRSystem::destroyUITarget() {
 
 	if(m_uiSwapchain.handle != XR_NULL_HANDLE) {
 		if(m_uiSwapchain.acquired) {
+			if(m_graphics && m_graphics->defersSwapchainRelease()) {
+				m_graphics->submitFrame();
+			}
 			releaseSwapchainImage(m_uiSwapchain);
 		}
 		if(m_graphics) {
@@ -1736,7 +1748,9 @@ void VRSystem::endUIRender(const Vec2i & windowSize, bool overScene) {
 			VRPerfTimer copyTimer(VRPerfImageCopy);
 			m_graphics->copyUIToImage(image);
 		}
-		releaseSwapchainImage(m_uiSwapchain);
+		if(!m_graphics->defersSwapchainRelease()) {
+			releaseSwapchainImage(m_uiSwapchain);
+		}
 		return true;
 	};
 
@@ -2563,7 +2577,9 @@ void VRSystem::submitWindowAsUI(const Vec2i & windowSize) {
 
 	m_graphics->copyWindowToImage(image, windowSize);
 
-	releaseSwapchainImage(m_uiSwapchain);
+	if(!m_graphics->defersSwapchainRelease()) {
+		releaseSwapchainImage(m_uiSwapchain);
+	}
 
 	updateUIPlacement(true); // Following the head like the menus
 	addScreenPanel(Rect(m_uiSize.x, m_uiSize.y), true);
