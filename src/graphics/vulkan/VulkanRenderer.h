@@ -303,6 +303,22 @@ private:
 		VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	};
 
+	enum RenderTargetSlot {
+		TargetWindow,
+		TargetScene,
+		TargetOutput,
+		TargetCount
+	};
+
+	struct PendingClear {
+		bool color = false;
+		bool depth = false;
+		bool stencil = false;
+		VkClearColorValue colorValue = {};
+		float depthValue = 1.f;
+		uint32_t stencilValue = 0;
+	};
+
 	//! Host-visible memory for data used by one frame, grows by adding chunks
 	struct RingBuffer {
 		struct Chunk {
@@ -499,6 +515,9 @@ private:
 
 	//! \return true while the 3D scene is drawn into the stereo target
 	bool stereoActive() const { return m_inScene && !m_stereoViews.empty(); }
+	RenderTargetSlot currentTargetSlot() const {
+		return m_inScene ? TargetScene : m_outputActive ? TargetOutput : TargetWindow;
+	}
 	//! The size of the target that is rendered into
 	Vec2i targetSize() const { return m_inScene ? m_sceneSize : m_outputActive ? m_outputSize : m_size; }
 	//! Record a draw once, or once for each eye of the stereo scene with its constants and viewport
@@ -528,6 +547,7 @@ private:
 	void endFrame(VkSemaphore wait, VkPipelineStageFlags waitStage, VkSemaphore signal);
 	void beginRendering();
 	void endRendering();
+	void flushPendingClear(RenderTargetSlot slot);
 	void transition(ImageTarget & target, VkImageLayout layout, VkImageAspectFlags aspect);
 
 	SDL_Window * m_window;
@@ -576,7 +596,7 @@ private:
 	//! The stencil of m_sceneDepth, sampled by the effects: 1 where they are left out (see setSceneEffectsExcluded)
 	VkImageView m_sceneStencilView = VK_NULL_HANDLE;
 	bool m_sceneEffectsExcluded = false; //!< The draws mark their pixels in the scene stencil
-	bool m_clearSceneStencil = false; //!< The next rendering of the scene clears its stencil, see beginScene()
+	PendingClear m_pendingClear[TargetCount]; //!< Deferred full-target clears folded into VK_ATTACHMENT_LOAD_OP_CLEAR
 	VkSampleCountFlagBits m_sceneSamples;
 	VkSampleCountFlagBits m_stereoSamples; //!< For the VR stereo scene, independent of the window
 	VkSampleCountFlags m_stereoSampleCounts = 0; //!< Supported by the stereo scene targets

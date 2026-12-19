@@ -762,9 +762,12 @@ bool VulkanRenderer::finishStereoScene() {
 		return false;
 	}
 
+	flushPendingClear(TargetScene);
+
 	// Resolves the multisampled scene, see beginRendering()
 	endRendering();
 	m_inScene = false;
+	m_pendingClear[TargetScene] = PendingClear();
 	invalidateBoundState();
 
 	if(!m_stereoOutput.image) {
@@ -794,6 +797,10 @@ void VulkanRenderer::drawOverlay(OverlaySource source, const OverlayVertex * ver
 	                      : (m_outputResolved.image ? m_outputResolved : m_outputColor);
 	if(!image.image || !vertices || count < 3 || !m_overlayVertexShader || m_inScene || m_outputActive) {
 		return;
+	}
+
+	if(source == OutputTarget) {
+		flushPendingClear(TargetOutput);
 	}
 
 	endRendering();
