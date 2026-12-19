@@ -645,6 +645,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	 */
 	BlendingFactor blendSrc = m_state.getBlendSrc();
 	BlendingFactor blendDst = m_state.getBlendDst();
+	bool stencilMark = m_sceneEffectsExcluded && m_inScene && m_sceneStencilView;
 	TestMode alphaTest = TestNone;
 	if(m_state.getAlphaCutout()) {
 		arx_assert_msg(blendSrc != BlendInvSrcAlpha && blendDst != BlendSrcAlpha,
@@ -653,7 +654,9 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 			alphaTest = useSS ? TestSS : useA2C ? TestA2C : TestStrict;
 		} else if(blendSrc == BlendOne && blendDst == BlendOne) {
 			blendSrc = BlendSrcAlpha;
-			alphaTest = TestConservative; // optimization only, could use TestNone
+			alphaTest = (!m_state.getDepthWrite() && !stencilMark) ? TestNone : TestConservative;
+		} else if(blendSrc == BlendSrcAlpha && (blendDst == BlendOne || blendDst == BlendInvSrcAlpha)) {
+			alphaTest = (!m_state.getDepthWrite() && !stencilMark) ? TestNone : TestConservative;
 		} else if(blendSrc == BlendSrcAlpha || blendDst == BlendInvSrcAlpha) {
 			alphaTest = TestConservative;
 		} else {
@@ -684,7 +687,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	state.wireframe = m_wireframe;
 	state.samples = samples;
 	state.premultipliedAlpha = m_premultipliedAlpha && !m_inScene;
-	state.stencilMark = m_sceneEffectsExcluded && m_inScene && m_sceneStencilView;
+	state.stencilMark = stencilMark;
 
 	uint64_t pipelineKey = state.key();
 	if(!m_boundPipeline || pipelineKey != m_boundPipelineKey) {
