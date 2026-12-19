@@ -2633,6 +2633,10 @@ void VulkanRenderer::present() {
 		createSwapchain();
 	}
 
+	if(!PresentToWindow && !m_frameActive && !m_upload.recording) {
+		return;
+	}
+
 	beginFrame();
 	endRendering();
 
