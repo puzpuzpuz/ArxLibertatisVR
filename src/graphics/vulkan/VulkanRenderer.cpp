@@ -151,6 +151,8 @@ VulkanRenderer::VulkanRenderer()
 	, m_sceneSamples(VK_SAMPLE_COUNT_1_BIT)
 	, m_stereoSamples(VK_SAMPLE_COUNT_1_BIT)
 	, m_frameSerial(0)
+	, m_samplerGeneration(1)
+	, m_defaultSampler(VK_NULL_HANDLE)
 	, m_frameIndex(0)
 	, m_frameActive(false)
 	, m_renderingActive(false)
@@ -162,6 +164,8 @@ VulkanRenderer::VulkanRenderer()
 	, m_maximumSupportedAnisotropy(1.f)
 	, m_view(1.f)
 	, m_projection(1.f)
+	, m_modelToWorld(1.f)
+	, m_modelToWorldDirty(true)
 	, m_fogColor(Color4f::black)
 	, m_fogStart(0.f)
 	, m_fogEnd(0.f)
@@ -182,6 +186,7 @@ VulkanRenderer::VulkanRenderer()
 	, m_stereoSize(0)
 	, m_stereoEyeSize(0)
 	, m_stereoVSOffsets()
+	, m_stereoVSCache()
 	, m_outputSize(0)
 	, m_outputActive(false)
 	, m_premultipliedAlpha(false)
@@ -194,6 +199,8 @@ VulkanRenderer::VulkanRenderer()
 	, m_reliefPipeline(VK_NULL_HANDLE)
 	, m_fullRectConstants(VK_NULL_HANDLE)
 	, m_fullRectAllocation(VK_NULL_HANDLE)
+	, m_emptyLightConstants(VK_NULL_HANDLE)
+	, m_emptyLightAllocation(VK_NULL_HANDLE)
 	, m_pixelLighting(false)
 	, m_normalMapStrength(0.f)
 	, m_parallaxStrength(0.f)
@@ -203,14 +210,20 @@ VulkanRenderer::VulkanRenderer()
 	, m_effectTime(0.f)
 	, m_lightDataSize(0)
 	, m_boundPipeline(VK_NULL_HANDLE)
+	, m_boundPipelineKey(0)
 	, m_boundVertexBuffer(VK_NULL_HANDLE)
 	, m_boundVertexOffset(0)
 	, m_boundIndexBuffer(VK_NULL_HANDLE)
 	, m_boundIndexOffset(0)
-	, m_dynamicStateValid(false)
+	, m_viewportValid(false)
+	, m_scissorValid(false)
 	, m_boundDepthBias(1.f)
 	, m_boundDescriptorSet(VK_NULL_HANDLE)
 	, m_boundConstantOffsets()
+	, m_vsConstantsData()
+	, m_vsConstantsValid(false)
+	, m_psConstantsData()
+	, m_psConstantsValid(false)
 {
 	g_vulkanRenderer = this;
 
@@ -1614,10 +1627,14 @@ void VulkanRenderer::shutdown() {
 
 void VulkanRenderer::SetViewMatrix(const glm::mat4x4 & matView) {
 	m_view = matView;
+	m_modelToWorldDirty = true;
+	m_stereoVSCache[0].frame = 0;
 }
 
 void VulkanRenderer::SetProjectionMatrix(const glm::mat4x4 & matProj) {
 	m_projection = matProj;
+	m_modelToWorldDirty = true;
+	m_stereoVSCache[0].frame = 0;
 }
 
 void VulkanRenderer::ReleaseAllTextures() {
@@ -1657,12 +1674,14 @@ void VulkanRenderer::onTextureDestroyed(VulkanTexture * texture) {
 
 void VulkanRenderer::SetViewport(const Rect & viewport) {
 	m_viewport = viewport;
-	m_dynamicStateValid = false;
+	m_viewportValid = false;
+	m_modelToWorldDirty = true;
+	m_stereoVSCache[0].frame = 0;
 }
 
 void VulkanRenderer::SetScissor(const Rect & rect) {
 	m_scissor = rect;
-	m_dynamicStateValid = false;
+	m_scissorValid = false;
 }
 
 void VulkanRenderer::Clear(BufferFlags bufferFlags, Color clearColor, float clearDepth, size_t nrects,
@@ -1920,6 +1939,9 @@ VkSampler VulkanRenderer::getSampler(TextureStage::WrapMode wrapMode, TextureSta
 
 void VulkanRenderer::clearSamplers() {
 
+	m_samplerGeneration++;
+	m_defaultSampler = VK_NULL_HANDLE;
+
 	if(m_samplers.empty()) {
 		return;
 	}
@@ -2066,14 +2088,18 @@ VkDescriptorSet VulkanRenderer::allocateDescriptorSet(VkDescriptorSetLayout layo
 
 void VulkanRenderer::invalidateBoundState() {
 	m_boundPipeline = VK_NULL_HANDLE;
+	m_boundPipelineKey = 0;
 	m_boundVertexBuffer = VK_NULL_HANDLE;
 	m_boundIndexBuffer = VK_NULL_HANDLE;
-	m_dynamicStateValid = false;
+	m_viewportValid = false;
+	m_scissorValid = false;
 	// Never used: the bias is -depthOffset, and NaN comparisons don't work with fast floating-point math
 	m_boundDepthBias = 1.f;
 	m_boundDescriptorSet = VK_NULL_HANDLE;
 	m_vsConstants = RingAllocation();
+	m_vsConstantsValid = false;
 	m_psConstants = RingAllocation();
+	m_psConstantsValid = false;
 }
 
 template <class DrawFunction>
@@ -2102,7 +2128,7 @@ void VulkanRenderer::drawViews(const DrawFunction & draw) {
 	}
 
 	// The next draw sets the viewport and the constants again
-	m_dynamicStateValid = false;
+	m_viewportValid = false;
 	m_boundConstantOffsets[0] = std::numeric_limits<uint32_t>::max();
 
 }
@@ -2396,6 +2422,8 @@ void VulkanRenderer::setStereoViews(std::vector<StereoView> views, const Vec2i &
 	}
 
 	m_stereoViews = std::move(views);
+	m_stereoVSCache[0] = StereoVSCache();
+	m_stereoVSCache[1] = StereoVSCache();
 
 	if(!m_stereoViews.empty() && size != m_stereoSize) {
 		releaseImageTarget(m_stereoOutput);
