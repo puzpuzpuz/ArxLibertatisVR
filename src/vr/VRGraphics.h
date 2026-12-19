@@ -68,6 +68,8 @@ public:
 	//! Pick a swapchain color format: the gamma-encoded colors stored unchanged in an sRGB image are decoded right
 	[[nodiscard]] virtual s64 selectColorFormat(const std::vector<s64> & formats) const = 0;
 	virtual bool enumerateImages(XrSwapchain swapchain, std::vector<u64> & images) = 0;
+	//! Release any graphics resources cached for swapchain images before xrDestroySwapchain()
+	virtual void releaseSwapchainImages(const std::vector<u64> & images) { ARX_UNUSED(images); }
 	//! Whether quad layer image rectangles count from the top of the image
 	[[nodiscard]] virtual bool areImageRectsFromTop(bool metaRuntime) const = 0;
 	//! Whether interface parts copied into textures are upside down (OpenGL images start at the bottom)

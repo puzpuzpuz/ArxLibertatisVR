@@ -1012,6 +1012,12 @@ void VRSystem::destroySwapchains() {
 
 	for(EyeSwapchain & swapchain : m_swapchains) {
 		if(swapchain.handle != XR_NULL_HANDLE) {
+			if(swapchain.acquired) {
+				releaseSwapchainImage(swapchain);
+			}
+			if(m_graphics) {
+				m_graphics->releaseSwapchainImages(swapchain.images);
+			}
 			xrDestroySwapchain(swapchain.handle);
 		}
 		swapchain = EyeSwapchain();
@@ -1614,6 +1620,9 @@ void VRSystem::destroyUITarget() {
 		if(m_uiSwapchain.acquired) {
 			releaseSwapchainImage(m_uiSwapchain);
 		}
+		if(m_graphics) {
+			m_graphics->releaseSwapchainImages(m_uiSwapchain.images);
+		}
 		xrDestroySwapchain(m_uiSwapchain.handle);
 	}
 	m_uiSwapchain = EyeSwapchain();
@@ -1718,38 +1727,56 @@ void VRSystem::endUIRender(const Vec2i & windowSize, bool overScene) {
 	m_uiActive = false;
 	m_uiRendered = true;
 
-	u64 image = acquireSwapchainImage(m_uiSwapchain);
-	if(image) {
+	auto copyUIToSwapchain = [&]() -> bool {
+		u64 image = acquireSwapchainImage(m_uiSwapchain);
+		if(!image) {
+			return false;
+		}
 		{
 			VRPerfTimer copyTimer(VRPerfImageCopy);
 			m_graphics->copyUIToImage(image);
 		}
 		releaseSwapchainImage(m_uiSwapchain);
-	}
+		return true;
+	};
 
 	if(!overScene) {
 		// Desktop view: the interface on its own for menus
+		bool copied = copyUIToSwapchain();
 		drawUIToWindow(windowSize, true);
-		if(image) {
+		if(copied) {
 			updateUIPlacement(true); // Following the head (user request), like the panels in the game
 			addScreenPanel(Rect(m_uiSize.x, m_uiSize.y), true);
 		}
 		return;
 	}
-	if(!image) {
-		drawUIToWindow(windowSize, false);
-		return;
-	}
 
 	if(keyboardMouse) {
 		// Keyboard and mouse: the whole interface like without VR, in front of the eyes
+		bool copied = copyUIToSwapchain();
 		drawUIToWindow(windowSize, false);
-		addHeadLockedScreenPanel();
+		if(copied) {
+			addHeadLockedScreenPanel();
+		}
 		return;
 	}
 
-	// In-game the desktop view shows the panels over the left eye image, like the headset
+	// Determine visible panels before acquiring/copying the UI swapchain (world-copied panels read m_outputColor)
 	updateGamePanels();
+	bool hasVisibleQuadPanel = std::any_of(m_uiPanels.begin(), m_uiPanels.end(), [](const UIPanel & panel) {
+		return !panel.hidden;
+	});
+	if(hasVisibleQuadPanel && !copyUIToSwapchain()) {
+		// Avoid submitting quad layers referencing an unwritten swapchain image
+		m_uiPanels.erase(std::remove_if(m_uiPanels.begin(), m_uiPanels.end(), [](const UIPanel & panel) {
+			return !panel.hidden;
+		}), m_uiPanels.end());
+		if(m_uiPanels.empty()) {
+			m_uiSubmitted = false;
+		}
+	}
+
+	// In-game the desktop view shows the panels over the left eye image, like the headset
 	if(config.vr.showHud) {
 		drawUIToWindow(windowSize, false);
 	} else {

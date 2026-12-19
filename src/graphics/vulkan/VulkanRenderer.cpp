@@ -264,6 +264,7 @@ VulkanRenderer::~VulkanRenderer() {
 
 		releaseSizeDependentResources();
 		releaseSwapchain();
+		clearRuntimeImageViews();
 		clearSamplers();
 		releasePostProcessResources();
 		releasePipelineResources();
@@ -919,6 +920,7 @@ bool VulkanRenderer::createSwapchain() {
 		if(hadTargets) {
 			releaseSizeDependentResources();
 		}
+		clearRuntimeImageViews();
 		m_colorFormat = format.format;
 		if(hadTargets) {
 			createSizeDependentResources();

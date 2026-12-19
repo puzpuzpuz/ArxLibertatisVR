@@ -79,6 +79,7 @@ public:
 
 	s64 selectColorFormat(const std::vector<s64> & formats) const override;
 	bool enumerateImages(XrSwapchain swapchain, std::vector<u64> & images) override;
+	void releaseSwapchainImages(const std::vector<u64> & images) override;
 	// Vulkan images start at the top
 	bool areImageRectsFromTop(bool metaRuntime) const override { ARX_UNUSED(metaRuntime); return true; }
 	bool isPanelCopyFlipped() const override { return false; }
@@ -312,6 +313,25 @@ bool VRGraphicsVulkan::enumerateImages(XrSwapchain swapchain, std::vector<u64> &
 	}
 
 	return true;
+}
+
+void VRGraphicsVulkan::releaseSwapchainImages(const std::vector<u64> & images) {
+
+	if(images.empty()) {
+		return;
+	}
+
+	if(VulkanRenderer * renderer = getVulkanRenderer()) {
+		std::vector<VkImage> vkImages;
+		vkImages.reserve(images.size());
+		for(u64 image : images) {
+			if(image) {
+				vkImages.push_back(toImage(image));
+			}
+		}
+		renderer->releaseRuntimeImageViews(vkImages);
+	}
+
 }
 
 bool VRGraphicsVulkan::createStereoTarget(const Vec2i & eyeSize) {

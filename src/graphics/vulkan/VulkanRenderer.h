@@ -261,6 +261,8 @@ public:
 	bool copyOutputToTexture(Texture * texture, const Rect & area);
 	//! Copy the window into an image of the VR runtime, for frames drawn directly to the window
 	void copyWindowToImage(VkImage image);
+	//! Destroy cached VkImageViews for OpenXR swapchain images before xrDestroySwapchain()
+	void releaseRuntimeImageViews(const std::vector<VkImage> & images);
 
 	//! Write premultiplied alpha coverage to the alpha channel, like the Direct3D 11 backend
 	void setPremultipliedAlphaOutput(bool enable);
@@ -506,6 +508,8 @@ private:
 	 * has finished all earlier work
 	 */
 	void drawToRuntimeImage(ImageTarget & source, const Vec2i & sourceSize, const Rect & area, VkImage image);
+	VkImageView getRuntimeImageView(VkImage image);
+	void clearRuntimeImageViews();
 	VkPipeline getReliefPipeline();
 	VkDescriptorSet allocateUploadDescriptorSet(VkDescriptorSetLayout layout);
 	//! Generate or release the relief maps of all textures after the setting changed
@@ -642,6 +646,7 @@ private:
 	ImageTarget m_outputColor;
 	ImageTarget m_outputDepth;
 	ImageTarget m_outputResolved; //!< Only with MSAA, resolved at the end of rendering
+	std::unordered_map<VkImage, VkImageView> m_runtimeImageViews; //!< Cached views for OpenXR swapchain images
 	bool m_outputActive;
 	bool m_premultipliedAlpha;
 
