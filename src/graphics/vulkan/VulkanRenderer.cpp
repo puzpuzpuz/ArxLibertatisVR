@@ -1899,6 +1899,9 @@ VkSampler VulkanRenderer::getSampler(TextureStage::WrapMode wrapMode, TextureSta
 	float minBias = -maxBias;
 	#endif
 	lodBias = std::clamp(lodBias, minBias, maxBias);
+	if(lodBias == 0.f) {
+		lodBias = 0.f;
+	}
 
 	uint32_t biasBits;
 	std::memcpy(&biasBits, &lodBias, sizeof(biasBits));

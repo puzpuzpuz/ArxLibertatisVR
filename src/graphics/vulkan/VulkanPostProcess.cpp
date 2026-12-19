@@ -524,6 +524,7 @@ void VulkanRenderer::releaseRuntimeImageViews(const std::vector<VkImage> & image
 	}
 
 	if(m_device) {
+		submitCommands();
 		vkDeviceWaitIdle(m_device);
 	}
 	for(VkImage image : images) {
@@ -545,6 +546,7 @@ void VulkanRenderer::clearRuntimeImageViews() {
 	}
 
 	if(m_device) {
+		submitCommands();
 		vkDeviceWaitIdle(m_device);
 		for(const auto & entry : m_runtimeImageViews) {
 			if(entry.second) {

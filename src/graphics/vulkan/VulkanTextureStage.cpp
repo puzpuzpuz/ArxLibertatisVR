@@ -64,7 +64,7 @@ void VulkanTextureStage::setAlphaOp(TextureOp op) {
 }
 
 void VulkanTextureStage::setMipMapLODBias(float bias) {
-	m_lodBias = bias;
+	m_lodBias = (bias == 0.f) ? 0.f : bias;
 }
 
 VulkanTexture * VulkanTextureStage::getActiveTexture() const {

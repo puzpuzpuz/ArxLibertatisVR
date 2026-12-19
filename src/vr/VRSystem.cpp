@@ -37,6 +37,7 @@
 #include <iterator>
 #include <limits>
 #include <sstream>
+#include <string>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -840,6 +841,11 @@ void VRSystem::shutdown() {
 		xrDestroyInstance(m_instance);
 		m_instance = XR_NULL_HANDLE;
 	}
+	g_convertTime = nullptr;
+	g_setPerformanceLevel = nullptr;
+	g_enumerateDisplayRefreshRates = nullptr;
+	g_getDisplayRefreshRate = nullptr;
+	g_requestDisplayRefreshRate = nullptr;
 	m_systemId = XR_NULL_SYSTEM_ID;
 	m_graphics.reset();
 
@@ -921,24 +927,28 @@ bool VRSystem::createSession() {
 			}
 		}
 		float currentRate = 0.f;
+		bool hasCurrentRate = false;
 		if(g_getDisplayRefreshRate) {
-			if(XR_FAILED(g_getDisplayRefreshRate(m_session, &currentRate))) {
-				currentRate = 0.f;
-			}
+			hasCurrentRate = XR_SUCCEEDED(g_getDisplayRefreshRate(m_session, &currentRate));
 		}
-		std::ostringstream oss;
-		oss << "OpenXR: display refresh rate " << currentRate << " Hz";
-		if(!rates.empty()) {
-			oss << " (supported: ";
-			for(size_t i = 0; i < rates.size(); i++) {
-				if(i > 0) {
-					oss << ", ";
+		if(hasCurrentRate || !rates.empty()) {
+			std::ostringstream oss;
+			oss << "OpenXR: display refresh rate";
+			if(hasCurrentRate) {
+				oss << ' ' << currentRate << " Hz";
+			}
+			if(!rates.empty()) {
+				oss << (hasCurrentRate ? " (supported: " : " supported: ");
+				for(size_t i = 0; i < rates.size(); i++) {
+					if(i > 0) {
+						oss << ", ";
+					}
+					oss << rates[i];
 				}
-				oss << rates[i];
+				oss << (hasCurrentRate ? " Hz)" : " Hz");
 			}
-			oss << " Hz)";
+			LogInfo << oss.str();
 		}
-		LogInfo << oss.str();
 
 		if(config.vr.refreshRate > 0 && g_requestDisplayRefreshRate) {
 			float target = float(config.vr.refreshRate);
@@ -955,8 +965,12 @@ bool VRSystem::createSession() {
 				}
 			}
 			if(check(g_requestDisplayRefreshRate(m_session, selected), "xrRequestDisplayRefreshRateFB")) {
-				LogInfo << "OpenXR: requested display refresh rate " << selected << " Hz"
-				        << (selected != target ? " (closest to configured " + std::to_string(config.vr.refreshRate) + " Hz)" : "");
+				if(selected != target) {
+					LogInfo << "OpenXR: requested display refresh rate " << selected
+					        << " Hz (closest to configured " << config.vr.refreshRate << " Hz)";
+				} else {
+					LogInfo << "OpenXR: requested display refresh rate " << selected << " Hz";
+				}
 			}
 		}
 	}
@@ -1466,7 +1480,11 @@ void VRSystem::endFrame() {
 	arx_assert(!m_uiActive);
 	m_stereoViews.clear();
 
-	if(m_graphics->defersSwapchainRelease()) {
+	bool hasAcquiredSwapchain = m_uiSwapchain.acquired;
+	for(size_t eye = 0; eye < EyeCount; eye++) {
+		hasAcquiredSwapchain = hasAcquiredSwapchain || m_swapchains[eye].acquired;
+	}
+	if(m_graphics->defersSwapchainRelease() && hasAcquiredSwapchain) {
 		m_graphics->submitFrame();
 	}
 
