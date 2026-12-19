@@ -177,6 +177,11 @@ std::chrono::steady_clock::time_point g_stereoStart;
 //! XR_EXT_performance_settings: standalone headsets run apps at low clocks unless they ask for more
 PFN_xrPerfSettingsSetPerformanceLevelEXT g_setPerformanceLevel = nullptr;
 
+//! XR_FB_display_refresh_rate: query and request the headset display refresh rate
+PFN_xrEnumerateDisplayRefreshRatesFB g_enumerateDisplayRefreshRates = nullptr;
+PFN_xrGetDisplayRefreshRateFB g_getDisplayRefreshRate = nullptr;
+PFN_xrRequestDisplayRefreshRateFB g_requestDisplayRefreshRate = nullptr;
+
 //! The frame statistics in the interface layer with the "show_perf" option, empty otherwise
 Rect g_perfArea;
 
@@ -675,6 +680,7 @@ bool VRSystem::initInstance() {
 
 	bool hasTimeConversion = hasExtension(extensions, TimeConversionExtension);
 	bool hasPerformanceSettings = hasExtension(extensions, XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+	bool hasDisplayRefreshRate = hasExtension(extensions, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 
 	std::vector<const char *> enabledExtensions = { m_graphics->getExtension() };
 	if(hasTimeConversion) {
@@ -682,6 +688,9 @@ bool VRSystem::initInstance() {
 	}
 	if(hasPerformanceSettings) {
 		enabledExtensions.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+	}
+	if(hasDisplayRefreshRate) {
+		enabledExtensions.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 	}
 
 	XrInstanceCreateInfo createInfo = { XR_TYPE_INSTANCE_CREATE_INFO };
@@ -720,6 +729,17 @@ bool VRSystem::initInstance() {
 	if(hasPerformanceSettings) {
 		xrGetInstanceProcAddr(m_instance, "xrPerfSettingsSetPerformanceLevelEXT",
 		                      reinterpret_cast<PFN_xrVoidFunction *>(&g_setPerformanceLevel));
+	}
+	g_enumerateDisplayRefreshRates = nullptr;
+	g_getDisplayRefreshRate = nullptr;
+	g_requestDisplayRefreshRate = nullptr;
+	if(hasDisplayRefreshRate) {
+		xrGetInstanceProcAddr(m_instance, "xrEnumerateDisplayRefreshRatesFB",
+		                      reinterpret_cast<PFN_xrVoidFunction *>(&g_enumerateDisplayRefreshRates));
+		xrGetInstanceProcAddr(m_instance, "xrGetDisplayRefreshRateFB",
+		                      reinterpret_cast<PFN_xrVoidFunction *>(&g_getDisplayRefreshRate));
+		xrGetInstanceProcAddr(m_instance, "xrRequestDisplayRefreshRateFB",
+		                      reinterpret_cast<PFN_xrVoidFunction *>(&g_requestDisplayRefreshRate));
 	}
 
 	if(!m_input.init(m_instance)) {
@@ -887,6 +907,60 @@ bool VRSystem::createSession() {
 		}
 	}
 
+	if(g_enumerateDisplayRefreshRates || g_getDisplayRefreshRate || g_requestDisplayRefreshRate) {
+		std::vector<float> rates;
+		if(g_enumerateDisplayRefreshRates) {
+			uint32_t rateCount = 0;
+			if(XR_SUCCEEDED(g_enumerateDisplayRefreshRates(m_session, 0, &rateCount, nullptr)) && rateCount > 0) {
+				rates.resize(rateCount);
+				if(XR_FAILED(g_enumerateDisplayRefreshRates(m_session, rateCount, &rateCount, rates.data()))) {
+					rates.clear();
+				} else {
+					rates.resize(rateCount);
+				}
+			}
+		}
+		float currentRate = 0.f;
+		if(g_getDisplayRefreshRate) {
+			if(XR_FAILED(g_getDisplayRefreshRate(m_session, &currentRate))) {
+				currentRate = 0.f;
+			}
+		}
+		std::ostringstream oss;
+		oss << "OpenXR: display refresh rate " << currentRate << " Hz";
+		if(!rates.empty()) {
+			oss << " (supported: ";
+			for(size_t i = 0; i < rates.size(); i++) {
+				if(i > 0) {
+					oss << ", ";
+				}
+				oss << rates[i];
+			}
+			oss << " Hz)";
+		}
+		LogInfo << oss.str();
+
+		if(config.vr.refreshRate > 0 && g_requestDisplayRefreshRate) {
+			float target = float(config.vr.refreshRate);
+			float selected = target;
+			if(!rates.empty()) {
+				selected = rates[0];
+				float bestDiff = std::fabs(selected - target);
+				for(float rate : rates) {
+					float diff = std::fabs(rate - target);
+					if(diff < bestDiff) {
+						bestDiff = diff;
+						selected = rate;
+					}
+				}
+			}
+			if(check(g_requestDisplayRefreshRate(m_session, selected), "xrRequestDisplayRefreshRateFB")) {
+				LogInfo << "OpenXR: requested display refresh rate " << selected << " Hz"
+				        << (selected != target ? " (closest to configured " + std::to_string(config.vr.refreshRate) + " Hz)" : "");
+			}
+		}
+	}
+
 	LogInfo << "OpenXR session created";
 
 	return true;
@@ -1016,6 +1090,13 @@ void VRSystem::pollEvents() {
 			case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING: {
 				LogWarning << "OpenXR: instance loss pending";
 				m_instanceLost = true;
+				break;
+			}
+
+			case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
+				const auto & rateEvent = reinterpret_cast<const XrEventDataDisplayRefreshRateChangedFB &>(event);
+				LogInfo << "OpenXR: display refresh rate changed from " << rateEvent.fromDisplayRefreshRate
+				        << " Hz to " << rateEvent.toDisplayRefreshRate << " Hz";
 				break;
 			}
 
