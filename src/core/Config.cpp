@@ -107,7 +107,7 @@ constexpr const int
 	characterSmoothing = Standalone ? 0 : 2,
 	objectSmoothing = Standalone ? 0 : 2,
 	shadows = Standalone ? 2 : 3,
-	alphaCutoutAntialiasing = 2,
+	alphaCutoutAntialiasing = Standalone ? 0 : 2,
 	cinematicWidescreenMode = CinematicFadeEdges,
 	hudScaleFilter = UIFilterBilinear,
 	fontWeight = 2,
