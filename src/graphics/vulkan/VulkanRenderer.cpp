@@ -2229,22 +2229,20 @@ void VulkanRenderer::drawBuffer(VertexType type, Primitive primitive, const void
 }
 
 void VulkanRenderer::drawBufferIndexed(VertexType type, Primitive primitive, const void * vertices, size_t count,
-                                       size_t baseVertex, const unsigned short * indices, size_t nindices,
-                                       FrameCopy * copy) {
+                                       size_t baseVertex, size_t drawVertexCount, const unsigned short * indices,
+                                       size_t nindices, FrameCopy * copy) {
 
-	if(nindices == 0 || !prepareDraw(type, primitive)) {
+	if(drawVertexCount == 0 || nindices == 0 || !prepareDraw(type, primitive)) {
 		return;
 	}
 
-	size_t used = size_t(*std::max_element(indices, indices + nindices)) + 1;
 	if(copy) {
-		if(!bindFrameCopy(type, vertices, std::max(count, baseVertex + used), *copy)) {
+		if(!bindFrameCopy(type, vertices, std::max(count, baseVertex + drawVertexCount), *copy)) {
 			return;
 		}
 	} else {
-		// Only copy the vertices used by the indices
 		const u8 * data = static_cast<const u8 *>(vertices) + baseVertex * vertexStride(type);
-		if(!bindVertices(type, data, used)) {
+		if(!bindVertices(type, data, drawVertexCount)) {
 			return;
 		}
 		baseVertex = 0;

@@ -186,7 +186,8 @@ public:
 	void drawBuffer(VertexType type, Primitive primitive, const void * vertices, size_t count, size_t first,
 	                size_t drawCount, FrameCopy * copy);
 	void drawBufferIndexed(VertexType type, Primitive primitive, const void * vertices, size_t count,
-	                       size_t baseVertex, const unsigned short * indices, size_t nindices, FrameCopy * copy);
+	                       size_t baseVertex, size_t drawVertexCount, const unsigned short * indices, size_t nindices,
+	                       FrameCopy * copy);
 
 	void onTextureDestroyed(VulkanTexture * texture);
 
