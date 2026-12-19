@@ -1869,6 +1869,15 @@ VkSampler VulkanRenderer::getSampler(TextureStage::WrapMode wrapMode, TextureSta
 		anisotropy = unsigned(m_maximumAnisotropy);
 	}
 
+	float maxBias = m_properties.limits.maxSamplerLodBias;
+	#ifdef __ANDROID__
+	// Clamp extreme negative LOD bias (e.g. -2.2f on POLY_LATE_MIP NPCs) to avoid mip-0 texture stalls and VR shimmer
+	float minBias = std::max(-maxBias, -0.5f);
+	#else
+	float minBias = -maxBias;
+	#endif
+	lodBias = std::clamp(lodBias, minBias, maxBias);
+
 	uint32_t biasBits;
 	std::memcpy(&biasBits, &lodBias, sizeof(biasBits));
 
@@ -1892,8 +1901,7 @@ VkSampler VulkanRenderer::getSampler(TextureStage::WrapMode wrapMode, TextureSta
 	// OpenGL uses GL_*_MIPMAP_LINEAR for mipmapped textures
 	info.mipmapMode = mipmaps ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
 	info.addressModeU = info.addressModeV = info.addressModeW = arxToVkWrapMode[wrapMode];
-	float maxBias = m_properties.limits.maxSamplerLodBias;
-	info.mipLodBias = std::clamp(lodBias, -maxBias, maxBias);
+	info.mipLodBias = lodBias;
 	info.anisotropyEnable = (anisotropy > 1) ? VK_TRUE : VK_FALSE;
 	info.maxAnisotropy = float(anisotropy);
 	info.compareOp = VK_COMPARE_OP_NEVER;

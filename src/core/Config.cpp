@@ -103,7 +103,7 @@ constexpr const int
 	levelOfDetail = Standalone ? 0 : 2, // Low on standalone headsets: fewer lights per object, splats and decals
 	vsync = -1,
 	fpsLimit = -1,
-	maxAnisotropicFiltering = 9001,
+	maxAnisotropicFiltering = Standalone ? 4 : 9001,
 	characterSmoothing = Standalone ? 0 : 2,
 	objectSmoothing = Standalone ? 0 : 2,
 	shadows = Standalone ? 2 : 3,
