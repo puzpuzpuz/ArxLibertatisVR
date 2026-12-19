@@ -356,21 +356,41 @@ bool VulkanRenderer::createPipelineResources() {
 	return true;
 }
 
+void VulkanRenderer::savePipelineCache() {
+
+	if(!m_device || !m_pipelineCache || !m_pipelineCacheDirty) {
+		return;
+	}
+
+	size_t size = 0;
+	fs::path cachePath = pipelineCachePath();
+	if(cachePath.empty() || vkGetPipelineCacheData(m_device, m_pipelineCache, &size, nullptr) != VK_SUCCESS
+	   || size == 0) {
+		return;
+	}
+
+	std::string data(size, '\0');
+	if(vkGetPipelineCacheData(m_device, m_pipelineCache, &size, data.data()) != VK_SUCCESS) {
+		return;
+	}
+	data.resize(size);
+
+	fs::path tempPath = cachePath.parent() / "vulkan-pipelines.bin.tmp";
+	if(fs::write(tempPath, data) && fs::rename(tempPath, cachePath, true)) {
+		m_pipelineCacheDirty = false;
+	} else {
+		fs::remove(tempPath);
+	}
+
+}
+
 void VulkanRenderer::releasePipelineResources() {
 
 	if(m_pipelineCache) {
-		size_t size = 0;
-		fs::path cachePath = pipelineCachePath();
-		if(!cachePath.empty() && vkGetPipelineCacheData(m_device, m_pipelineCache, &size, nullptr) == VK_SUCCESS
-		   && size > 0) {
-			std::string data(size, '\0');
-			if(vkGetPipelineCacheData(m_device, m_pipelineCache, &size, data.data()) == VK_SUCCESS) {
-				data.resize(size);
-				fs::write(cachePath, data);
-			}
-		}
+		savePipelineCache();
 		vkDestroyPipelineCache(m_device, m_pipelineCache, nullptr);
 		m_pipelineCache = VK_NULL_HANDLE;
+		m_pipelineCacheDirty = false;
 	}
 
 	for(const auto & entry : m_pipelines) {
@@ -593,6 +613,8 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	if(vkCreateGraphicsPipelines(m_device, m_pipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
 		LogError << "Failed to create Vulkan pipeline " << key;
 		pipeline = VK_NULL_HANDLE;
+	} else {
+		m_pipelineCacheDirty = true;
 	}
 
 	// Also remember failures so that they are not retried for every draw
@@ -1186,6 +1208,8 @@ VkPipeline VulkanRenderer::getReliefPipeline() {
 		// Do not try again for every texture
 		vkDestroyShaderModule(m_device, m_reliefPixelShader, nullptr);
 		m_reliefPixelShader = VK_NULL_HANDLE;
+	} else {
+		m_pipelineCacheDirty = true;
 	}
 
 	return m_reliefPipeline;

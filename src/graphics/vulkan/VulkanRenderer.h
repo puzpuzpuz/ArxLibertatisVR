@@ -145,6 +145,10 @@ public:
 	bool supportsColorGrading() const override { return true; }
 	void setColorGrading(std::string_view preset) override;
 	void setSceneEffectsExcluded(bool excluded) override { m_sceneEffectsExcluded = excluded; }
+	bool needsModelNormals() const override {
+		return m_specularStrength > 0.f || m_pixelLighting || reliefMapsEnabled();
+	}
+	void savePipelineCache() override;
 
 	bool reliefMapsEnabled() const {
 		return (m_normalMapStrength > 0.f || m_parallaxStrength > 0.f) && m_reliefPixelShader;
@@ -617,6 +621,7 @@ private:
 	VkDescriptorSetLayout m_descriptorSetLayout;
 	VkPipelineLayout m_pipelineLayout;
 	VkPipelineCache m_pipelineCache;
+	bool m_pipelineCacheDirty;
 	std::unordered_map<uint64_t, VkPipeline> m_pipelines;
 	VkShaderModule m_blitVertexShader;
 	VkShaderModule m_blitPixelShader;

@@ -360,6 +360,8 @@ VkPipeline VulkanRenderer::getPostPipeline(VkShaderModule pixelShader, const cha
 	if(vkCreateGraphicsPipelines(m_device, m_pipelineCache, 1, &info, nullptr, &pipeline) != VK_SUCCESS) {
 		LogError << "Failed to create the Vulkan pipeline for " << entry;
 		pipeline = VK_NULL_HANDLE;
+	} else {
+		m_pipelineCacheDirty = true;
 	}
 
 	// Also remember failures so that they are not retried for every frame

@@ -1201,6 +1201,9 @@ void VRSystem::handleSessionStateChange(XrSessionState state) {
 	if(m_sessionState == XR_SESSION_STATE_FOCUSED && state != XR_SESSION_STATE_FOCUSED) {
 		// The headset was taken off or the runtime shows its own menu: the game no longer gets input
 		m_pauseRequested = true;
+		if(GRenderer) {
+			GRenderer->savePipelineCache();
+		}
 	}
 	m_sessionState = state;
 
@@ -1218,6 +1221,9 @@ void VRSystem::handleSessionStateChange(XrSessionState state) {
 
 		case XR_SESSION_STATE_STOPPING: {
 			m_sessionRunning = false;
+			if(GRenderer) {
+				GRenderer->savePipelineCache();
+			}
 			check(xrEndSession(m_session), "xrEndSession");
 			break;
 		}

@@ -52,6 +52,7 @@ bool VulkanTexture::create() {
 	m_isNPOT = (getSize() != nextPowerOfTwo);
 
 	m_material = guessTextureMaterial(getFileName().string());
+	m_hasSurfaceEffects = (m_material.glow > 0.f || m_material.crystal > 0.f || m_material.ice > 0.f);
 
 	return true;
 }

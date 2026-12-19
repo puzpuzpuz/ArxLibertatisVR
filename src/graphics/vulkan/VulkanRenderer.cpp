@@ -175,6 +175,7 @@ VulkanRenderer::VulkanRenderer()
 	, m_descriptorSetLayout(VK_NULL_HANDLE)
 	, m_pipelineLayout(VK_NULL_HANDLE)
 	, m_pipelineCache(VK_NULL_HANDLE)
+	, m_pipelineCacheDirty(false)
 	, m_blitVertexShader(VK_NULL_HANDLE)
 	, m_blitPixelShader(VK_NULL_HANDLE)
 	, m_bloomPrefilterShader(VK_NULL_HANDLE)
@@ -2030,8 +2031,11 @@ bool VulkanRenderer::allocate(RingBuffer & ring, VkDeviceSize size, VkDeviceSize
 
 void VulkanRenderer::flushRing(RingBuffer & ring) {
 	// Does nothing for host-coherent memory
-	for(size_t i = 0; i <= ring.current && i < ring.chunks.size(); i++) {
+	for(size_t i = 0; i < ring.current && i < ring.chunks.size(); i++) {
 		vmaFlushAllocation(m_allocator, ring.chunks[i].allocation, 0, VK_WHOLE_SIZE);
+	}
+	if(ring.current < ring.chunks.size() && ring.pos > 0) {
+		vmaFlushAllocation(m_allocator, ring.chunks[ring.current].allocation, 0, ring.pos);
 	}
 }
 
