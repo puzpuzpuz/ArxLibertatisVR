@@ -545,7 +545,9 @@ private:
 	void beginRendering();
 	void endRendering();
 	void flushPendingClear(RenderTargetSlot slot);
-	void transition(ImageTarget & target, VkImageLayout layout, VkImageAspectFlags aspect);
+	//! \param waitStage for an image guarded by a semaphore: the stage at which the submit waits for it
+	void transition(ImageTarget & target, VkImageLayout layout, VkImageAspectFlags aspect,
+	                VkPipelineStageFlags waitStage = 0);
 
 	SDL_Window * m_window;
 
@@ -586,6 +588,7 @@ private:
 	// The 3D scene, rendered at a lower resolution, see beginScene()
 	float m_sceneScale;
 	bool m_inScene;
+	bool m_scenePassStarted = false; //!< Since beginScene(), the scene pass is never resumed (see beginRendering)
 	Vec2i m_sceneSize;
 	ImageTarget m_sceneColor;
 	ImageTarget m_sceneDepth;

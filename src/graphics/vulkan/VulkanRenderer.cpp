@@ -1278,6 +1278,7 @@ void VulkanRenderer::beginScene() {
 	endRendering();
 
 	m_inScene = true;
+	m_scenePassStarted = false;
 	// No pixels without effects yet (see setSceneEffectsExcluded)
 	m_pendingClear[TargetScene].stencil = true;
 	m_pendingClear[TargetScene].stencilValue = 0;
@@ -1476,7 +1477,8 @@ void VulkanRenderer::endFrame(VkSemaphore wait, VkPipelineStageFlags waitStage, 
 
 }
 
-void VulkanRenderer::transition(ImageTarget & target, VkImageLayout layout, VkImageAspectFlags aspect) {
+void VulkanRenderer::transition(ImageTarget & target, VkImageLayout layout, VkImageAspectFlags aspect,
+                                VkPipelineStageFlags waitStage) {
 
 	if(target.layout == layout && !isWriteLayout(layout)) {
 		return;
@@ -1486,6 +1488,10 @@ void VulkanRenderer::transition(ImageTarget & target, VkImageLayout layout, VkIm
 	beginFrame();
 
 	LayoutSync src = srcLayoutSync(target.layout);
+	if(waitStage) {
+		// Chain with the semaphore wait of the submit, TOP_OF_PIPE would not be ordered after it
+		src.stage = waitStage;
+	}
 	LayoutSync dst = dstLayoutSync(layout);
 
 	VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
@@ -1547,6 +1553,12 @@ void VulkanRenderer::beginRendering() {
 	}
 
 	beginFrame();
+
+	if(m_inScene) {
+		// The scene must stay a single pass: resuming it would discard the multisampled color and clear the depth
+		arx_assert(!m_scenePassStarted);
+		m_scenePassStarted = true;
+	}
 
 	// The 3D scene has its own targets (see beginScene), the VR interface layer too (see setOutputTargetActive)
 	bool output = !m_inScene && m_outputActive;
@@ -2882,7 +2894,9 @@ void VulkanRenderer::present() {
 
 	ImageTarget swapchainImage;
 	swapchainImage.image = m_swapchainImages[index];
-	transition(swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
+	// Only after the presentation engine has released the image: same stage as the imageAcquired wait in endFrame()
+	constexpr VkPipelineStageFlags acquireWaitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+	transition(swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, acquireWaitStage);
 
 	VkImageSubresourceLayers layers = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
 	if(m_swapchainExtent.width == uint32_t(m_size.x) && m_swapchainExtent.height == uint32_t(m_size.y)) {
@@ -2906,7 +2920,7 @@ void VulkanRenderer::present() {
 	transition(swapchainImage, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_ASPECT_COLOR_BIT);
 
 	VkSemaphore renderFinished = m_renderFinished[index];
-	endFrame(frame.imageAcquired, VK_PIPELINE_STAGE_TRANSFER_BIT, renderFinished);
+	endFrame(frame.imageAcquired, acquireWaitStage, renderFinished);
 	if(m_deviceLost) {
 		return;
 	}
