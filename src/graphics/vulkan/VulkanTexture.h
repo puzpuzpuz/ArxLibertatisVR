@@ -59,6 +59,7 @@ public:
 	~VulkanTexture() override;
 
 	bool create() override;
+	bool loadCompressed(const res::path & filename) override;
 	void upload() override;
 	void destroy() override;
 

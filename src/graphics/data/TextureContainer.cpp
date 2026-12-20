@@ -122,11 +122,20 @@ TextureContainer::~TextureContainer() {
 bool TextureContainer::LoadFile(const res::path & strPathname) {
 	
 	res::path tempPath = strPathname;
-	bool foundPath = g_resources->getFile(tempPath.append(".png")) != nullptr;
-	foundPath = foundPath || g_resources->getFile(tempPath.set_ext("jpg"));
-	foundPath = foundPath || g_resources->getFile(tempPath.set_ext("jpeg"));
-	foundPath = foundPath || g_resources->getFile(tempPath.set_ext("bmp"));
-	foundPath = foundPath || g_resources->getFile(tempPath.set_ext("tga"));
+	bool foundPath = false;
+	if(!(m_dwFlags & Intensity) && GRenderer->supportsASTC()) {
+		foundPath = g_resources->getFile(tempPath.append(".ktx")) != nullptr;
+		if(!foundPath) {
+			tempPath = strPathname;
+		}
+	}
+	if(!foundPath) {
+		foundPath = g_resources->getFile(tempPath.append(".png")) != nullptr;
+		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("jpg"));
+		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("jpeg"));
+		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("bmp"));
+		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("tga"));
+	}
 
 	if(!foundPath) {
 		LogError << strPathname << " not found";
@@ -206,7 +215,19 @@ TextureContainer * TextureContainer::LoadUI(const res::path & strName, TCFlags f
 bool TextureContainer::CreateHalo() {
 	
 	Image srcImage;
-	if(!srcImage.load(m_pTexture->getFileName())) {
+	res::path srcPath = m_pTexture->getFileName();
+	if(srcPath.ext() == ".ktx") {
+		bool loaded = false;
+		for(const char * ext : { "png", "jpg", "jpeg", "bmp", "tga" }) {
+			if(g_resources->getFile(srcPath.set_ext(ext)) && srcImage.load(srcPath)) {
+				loaded = true;
+				break;
+			}
+		}
+		if(!loaded) {
+			return false;
+		}
+	} else if(!srcImage.load(srcPath)) {
 		return false;
 	}
 	

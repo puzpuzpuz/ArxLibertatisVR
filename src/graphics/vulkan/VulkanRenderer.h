@@ -113,6 +113,7 @@ public:
 	void setMaxAnisotropy(float value) override;
 
 	AlphaCutoutAntialising getMaxSupportedAlphaCutoutAntialiasing() const override;
+	bool supportsASTC() const override { return m_features.textureCompressionASTC_LDR == VK_TRUE; }
 
 	std::unique_ptr<VertexBuffer<TexturedVertex>> createVertexBufferTL(size_t capacity, BufferUsage usage) override;
 	std::unique_ptr<VertexBuffer<SMY_VERTEX>> createVertexBuffer(size_t capacity, BufferUsage usage) override;
