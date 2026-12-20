@@ -320,11 +320,9 @@ VkPipeline VulkanRenderer::getPostPipeline(VkShaderModule pixelShader, const cha
 	blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
 	blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
 	                       | VK_COLOR_COMPONENT_A_BIT;
-	const VkFormat windowFormats[] = { m_colorFormat, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED };
-	const VkPipelineColorBlendAttachmentState blends[] = { blend, blend, blend, blend };
 	VkPipelineColorBlendStateCreateInfo colorBlend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-	colorBlend.attachmentCount = window ? uint32_t(std::size(blends)) : 1;
-	colorBlend.pAttachments = blends;
+	colorBlend.attachmentCount = 1;
+	colorBlend.pAttachments = &blend;
 
 	const VkDynamicState dynamicStates[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
 	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
@@ -332,13 +330,12 @@ VkPipeline VulkanRenderer::getPostPipeline(VkShaderModule pixelShader, const cha
 	dynamic.pDynamicStates = dynamicStates;
 
 	VkPipelineRenderingCreateInfoKHR rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR };
+	rendering.colorAttachmentCount = 1;
 	if(window) {
-		rendering.colorAttachmentCount = uint32_t(std::size(windowFormats));
-		rendering.pColorAttachmentFormats = windowFormats;
+		rendering.pColorAttachmentFormats = &m_colorFormat;
 		rendering.depthAttachmentFormat = m_depthFormat;
 		rendering.stencilAttachmentFormat = m_depthFormat;
 	} else {
-		rendering.colorAttachmentCount = 1;
 		rendering.pColorAttachmentFormats = &format;
 	}
 

@@ -102,13 +102,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBits
                                              const VkDebugUtilsMessengerCallbackDataEXT * data, void * user) {
 	ARX_UNUSED(types), ARX_UNUSED(user);
 	const char * id = data->pMessageIdName ? data->pMessageIdName : "";
-	/*
-	 * psMain writes the scene targets (SV_Target1-3) also when they are not bound, these writes are discarded by the
-	 * attachments without an image (see VulkanRenderer::beginRendering)
-	 */
-	if(std::strcmp(id, "Undefined-Value-ShaderOutputNotConsumed-DynamicRendering") == 0) {
-		return VK_FALSE;
-	}
 	if(severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
 		LogError << "Vulkan: [" << id << "] " << data->pMessage;
 	} else {
@@ -1613,15 +1606,7 @@ void VulkanRenderer::beginRendering() {
 	// Scene depth without bloom and UI depth are transient (never stored); never LOAD_OP_LOAD a discarded target
 	bool depthTransient = (m_inScene && !m_sceneStencilView) || output;
 
-	/*
-	 * psMain also writes the motion, surface and shading targets of the 3D scene (SV_Target1-3), these writes are
-	 * discarded by attachments without an image
-	 */
-	VkRenderingAttachmentInfoKHR colors[4];
-	for(VkRenderingAttachmentInfoKHR & attachment : colors) {
-		attachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
-	}
-	VkRenderingAttachmentInfoKHR & color = colors[0];
+	VkRenderingAttachmentInfoKHR color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
 	color.imageView = colorTarget.view;
 	color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	if(pending.color) {
@@ -1661,8 +1646,8 @@ void VulkanRenderer::beginRendering() {
 	VkRenderingInfoKHR info = { VK_STRUCTURE_TYPE_RENDERING_INFO_KHR };
 	info.renderArea = { { 0, 0 }, { uint32_t(size.x), uint32_t(size.y) } };
 	info.layerCount = 1;
-	info.colorAttachmentCount = uint32_t(std::size(colors));
-	info.pColorAttachments = colors;
+	info.colorAttachmentCount = 1;
+	info.pColorAttachments = &color;
 	info.pDepthAttachment = &depth;
 	info.pStencilAttachment = &stencil;
 

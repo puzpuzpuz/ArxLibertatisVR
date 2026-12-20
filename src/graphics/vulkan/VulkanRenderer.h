@@ -378,11 +378,8 @@ private:
 	// Same layout as the constant buffers in D3D11Shaders.h (-fvk-use-dx-layout keeps the Direct3D packing rules)
 	struct VSConstants {
 		float transform[16];
-		float jitter[4];
 		float camera[4]; // World position of the camera
 		float modelToWorld[16]; // From pre-transformed model vertices to world space, for per-pixel highlights
-		float worldToClip[16]; // From world space to clip space in the 3D scene, for tessellated models
-		float prevTransform[16]; // Like transform for the positions of the previous frame (differs for VR eyes)
 	};
 
 	struct PSConstants {

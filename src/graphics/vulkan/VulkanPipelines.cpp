@@ -481,8 +481,7 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 			addAttribute(0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(TexturedVertex, p));
 			addAttribute(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(TexturedVertex, color));
 			addAttribute(2, VK_FORMAT_R32G32_SFLOAT, offsetof(TexturedVertex, uv));
-			addAttribute(3, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(TexturedVertex, prevP));
-			addAttribute(4, VK_FORMAT_R32G32B32_SFLOAT, offsetof(TexturedVertex, normal));
+			addAttribute(3, VK_FORMAT_R32G32B32_SFLOAT, offsetof(TexturedVertex, normal));
 			break;
 		}
 		case VertexWorld: {
@@ -571,14 +570,9 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 		blend.dstAlphaBlendFactor = coverage ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
 	}
 
-	// The scene targets written by psMain (SV_Target1-3) don't exist yet, see beginRendering()
-	const VkFormat formats[] = { m_colorFormat, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED };
-	// Identical states do not need the independentBlend feature
-	const VkPipelineColorBlendAttachmentState blends[] = { blend, blend, blend, blend };
-
 	VkPipelineColorBlendStateCreateInfo colorBlend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-	colorBlend.attachmentCount = uint32_t(std::size(blends));
-	colorBlend.pAttachments = blends;
+	colorBlend.attachmentCount = 1;
+	colorBlend.pAttachments = &blend;
 
 	const VkDynamicState dynamicStates[] = {
 		VK_DYNAMIC_STATE_VIEWPORT,
@@ -590,8 +584,8 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	dynamic.pDynamicStates = dynamicStates;
 
 	VkPipelineRenderingCreateInfoKHR rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR };
-	rendering.colorAttachmentCount = uint32_t(std::size(formats));
-	rendering.pColorAttachmentFormats = formats;
+	rendering.colorAttachmentCount = 1;
+	rendering.pColorAttachmentFormats = &m_colorFormat;
 	rendering.depthAttachmentFormat = m_depthFormat;
 	rendering.stencilAttachmentFormat = m_depthFormat;
 
@@ -787,10 +781,8 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 		};
 
 		auto fill = [](VSConstants & constants, const glm::mat4x4 & transform, const glm::mat4x4 & view,
-		               const glm::mat4x4 & projection, const glm::mat4x4 & modelToWorld) {
+		               const glm::mat4x4 & modelToWorld) {
 			std::memcpy(constants.transform, &transform, sizeof(constants.transform));
-			std::memcpy(constants.prevTransform, &transform, sizeof(constants.prevTransform));
-			std::fill(std::begin(constants.jitter), std::end(constants.jitter), 0.f);
 			// The view matrix is a rotation and translation
 			Vec3f camera = -(glm::transpose(glm::mat3(view)) * Vec3f(view[3]));
 			constants.camera[0] = camera.x;
@@ -798,8 +790,6 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 			constants.camera[2] = camera.z;
 			constants.camera[3] = 0.f;
 			std::memcpy(constants.modelToWorld, &modelToWorld, sizeof(constants.modelToWorld));
-			glm::mat4x4 worldToClip = projection * view;
-			std::memcpy(constants.worldToClip, &worldToClip, sizeof(constants.worldToClip));
 		};
 
 		if(stereo) {
@@ -828,7 +818,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 					// Pre-transformed vertices are re-projected from the center camera into the eye
 					glm::mat4x4 transform = (type == VertexTL) ? view.screenToClip : view.projection * view.view;
 					VSConstants constants;
-					fill(constants, transform, view.view, view.projection, modelToWorld);
+					fill(constants, transform, view.view, modelToWorld);
 					std::memcpy(static_cast<u8 *>(m_vsConstants.data) + eye * stride, &constants, sizeof(VSConstants));
 					m_stereoVSOffsets[eye] = uint32_t(m_vsConstants.offset + eye * stride);
 				}
@@ -843,7 +833,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 			glm::mat4x4 modelToWorld = getModelToWorld();
 			glm::mat4x4 transform = (type == VertexTL) ? screenTransform() : m_projection * m_view;
 			VSConstants constants;
-			fill(constants, transform, m_view, m_projection, modelToWorld);
+			fill(constants, transform, m_view, modelToWorld);
 			if(!m_vsConstants.buffer || !m_vsConstantsValid
 			   || std::memcmp(&m_vsConstantsData, &constants, sizeof(constants)) != 0) {
 				if(!allocate(m_frames[m_frameIndex].constants, sizeof(VSConstants), alignment, m_vsConstants)) {

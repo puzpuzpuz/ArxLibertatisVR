@@ -34,11 +34,15 @@ static const char d3d11ShaderSource[] = R"HLSL(
 
 cbuffer VSConstants : register(b0) {
 	float4x4 transform;
+	#ifndef __spirv__
 	float4 jitter; // xy = sub-pixel offset in normalized device coordinates
+	#endif
 	float4 camera; // World position of the camera
 	float4x4 modelToWorld; // From pre-transformed model vertices to world space, for per-pixel highlights
+	#ifndef __spirv__
 	float4x4 worldToClip; // From world space to clip space in the 3D scene, for tessellated models
 	float4x4 prevTransform; // Like transform for the positions of the previous frame (differs for VR eyes)
+	#endif
 };
 
 cbuffer PSConstants : register(b0) {
@@ -84,8 +88,10 @@ struct VSOutput {
 	float2 uv1 : TEXCOORD1;
 	float2 uv2 : TEXCOORD2;
 	float fog : TEXCOORD3;
+	#ifndef __spirv__
 	float4 clip : TEXCOORD4;     // Clip position without jitter
 	float4 prevClip : TEXCOORD5; // Clip position in the previous frame, w <= 0 if unknown
+	#endif
 	float3 world : TEXCOORD6;    // World position for per-pixel lighting
 	float3 normal : TEXCOORD7;   // World normal for per-pixel lighting, zero if not lit
 	float3 view : TEXCOORD8;     // From the world position to the camera
@@ -98,8 +104,10 @@ struct PSInput {
 	INTERPOLATION float2 uv1 : TEXCOORD1;
 	INTERPOLATION float2 uv2 : TEXCOORD2;
 	float fog : TEXCOORD3;
+	#ifndef __spirv__
 	float4 clip : TEXCOORD4;
 	float4 prevClip : TEXCOORD5;
+	#endif
 	INTERPOLATION float3 world : TEXCOORD6;
 	INTERPOLATION float3 normal : TEXCOORD7;
 	float3 view : TEXCOORD8;
@@ -107,22 +115,30 @@ struct PSInput {
 
 struct PSOutput {
 	float4 color : SV_Target0;
+	#ifndef __spirv__
 	float4 motion : SV_Target1; // xy = previous - current position in NDC, w = 1 if valid
 	float4 surface : SV_Target2; // xy = encoded normal, z = reflectivity, w = 1 to replace the old value
 	float4 shading : SV_Target3; // x = brightness of the light at the surface, y = 1 if shadows can darken it, w = 1 to replace
+	#endif
 };
 
 VSOutput makeOutput(float4 clip, float4 prevClip, float4 color, float2 uv0, float2 uv1, float2 uv2) {
 	VSOutput o;
+	#ifndef __spirv__
 	o.position = float4(clip.xy + jitter.xy * clip.w, (clip.z + clip.w) * 0.5, clip.w);
+	#else
+	o.position = float4(clip.xy, (clip.z + clip.w) * 0.5, clip.w);
+	#endif
 	o.color = color;
 	o.uv0 = uv0;
 	o.uv1 = uv1;
 	o.uv2 = uv2;
 	// The eye-plane distance - both the TL and the projection matrices put view.z into w
 	o.fog = clip.w;
+	#ifndef __spirv__
 	o.clip = clip;
 	o.prevClip = prevClip;
+	#endif
 	o.world = float3(0, 0, 0);
 	o.normal = float3(0, 0, 0);
 	o.view = float3(0, 0, 0);
@@ -130,8 +146,15 @@ VSOutput makeOutput(float4 clip, float4 prevClip, float4 color, float2 uv0, floa
 }
 
 VSOutput vsTL(float4 position : POSITION, float4 color : COLOR, float2 uv : TEXCOORD0,
-              float4 prevPosition : PREVPOSITION, float3 normal : NORMAL) {
+              #ifndef __spirv__
+              float4 prevPosition : PREVPOSITION,
+              #endif
+              float3 normal : NORMAL) {
+	#ifndef __spirv__
 	float4 prevClip = prevPosition.w > 0 ? mul(prevTransform, prevPosition) : float4(0, 0, 0, 0);
+	#else
+	float4 prevClip = float4(0, 0, 0, 0);
+	#endif
 	VSOutput o = makeOutput(mul(transform, position), prevClip, color, uv, float2(0, 0), float2(0, 0));
 	// Models provide a world space normal for per-pixel highlights
 	if(dot(normal, normal) > 0) {
@@ -273,6 +296,7 @@ float lavaPulse(float3 world, float time) {
 	return 0.65 + 0.35 * sin(p.x * 1.7 + p.y * 1.3 + time * 1.2) * sin(p.y * 2.3 - p.x * 0.9 - time * 0.8);
 }
 
+#ifndef __spirv__
 // Octahedral encoding of a unit vector into [0, 1]^2
 float2 encodeNormal(float3 n) {
 	n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -282,6 +306,7 @@ float2 encodeNormal(float3 n) {
 	}
 	return e * 0.5 + 0.5;
 }
+#endif
 
 float3 decodeNormal(float2 e) {
 	e = e * 2 - 1;
@@ -437,7 +462,9 @@ PSOutput psMain(PSInput input
 	}
 	// The light that reaches the surface, which the dynamic shadows take away from
 	float3 surfaceLight = saturate(color.rgb);
+	#ifndef __spirv__
 	float incidentLight = dot(surfaceLight, float3(0.299, 0.587, 0.114));
+	#endif
 	float4 texel0 = float4(1, 1, 1, 1);
 	[branch] if(stages[0].z != 0) {
 		texel0 = texture0.SampleGrad(sampler0, uv0, dx0, dy0);
@@ -548,6 +575,7 @@ PSOutput psMain(PSInput input
 	
 	PSOutput o;
 	o.color = color;
+	#ifndef __spirv__
 	// Per-object motion, only written for opaque geometry while the motion target is bound
 	o.motion = float4(0, 0, 0, 0);
 	if(input.prevClip.w > 0 && input.clip.w > 0) {
@@ -565,6 +593,7 @@ PSOutput psMain(PSInput input
 	// Models do not: their shadow map depth is too coarse for their curved surfaces, which flickered.
 	bool receiver = normalLength > 0.01 && !water && !lava && surfaceParams.w == 0;
 	o.shading = float4(incidentLight, receiver ? 1 : 0, 0, (surfaceParams.y == 0) ? 1 : 0);
+	#endif
 	return o;
 }
 
