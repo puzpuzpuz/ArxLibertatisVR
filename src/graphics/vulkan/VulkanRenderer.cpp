@@ -1490,7 +1490,7 @@ void VulkanRenderer::transition(ImageTarget & target, VkImageLayout layout, VkIm
 	LayoutSync src = srcLayoutSync(target.layout);
 	if(waitStage) {
 		// Chain with the semaphore wait of the submit, TOP_OF_PIPE would not be ordered after it
-		src.stage = waitStage;
+		src.stage = (target.layout == VK_IMAGE_LAYOUT_UNDEFINED) ? waitStage : (src.stage | waitStage);
 	}
 	LayoutSync dst = dstLayoutSync(layout);
 
@@ -1519,6 +1519,7 @@ void VulkanRenderer::flushPendingClear(RenderTargetSlot slot) {
 	}
 
 	if(slot == currentTargetSlot()) {
+		arx_assert(!m_renderingActive);
 		beginRendering();
 		endRendering();
 		return;

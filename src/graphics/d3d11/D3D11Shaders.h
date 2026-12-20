@@ -375,7 +375,8 @@ PSOutput psMain(PSInput input) {
 	#endif
 	if(fogParams.z != 0) {
 		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
-		color.rgb = lerp(half3_t(fogColor.rgb), color.rgb, f);
+		half3_t fogRgb = half3_t(fogColor.rgb);
+		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
 	}
 	PSOutput o;
 	o.color = color;
