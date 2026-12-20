@@ -488,6 +488,7 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	};
 	static const char * const vertexEntries[VertexTypeCount] = { "vsTL", "vsWorld", "vsWorld3" };
 	bool simpleShader = (state.shaderVariant != ShaderFull);
+	arx_assert(!simpleShader || state.vertexType != VertexWorld3);
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
 	stages[0].module = simpleShader ? m_vertexShadersSimple[state.vertexType] : m_vertexShaders[state.vertexType];
 	stages[0].pName = vertexEntries[state.vertexType];
@@ -829,9 +830,11 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	state.stencilMark = stencilMark;
 
 	bool useSimple = (type != VertexWorld3 && !state.sampleShading
+	                  && psConstants.stages[0][3] == 0
+	                  && psConstants.stages[1][2] == 0 && psConstants.stages[2][2] == 0
+	                  && psConstants.specular[0] == 0.f && psConstants.material[0] == 0.f
 	                  && psConstants.effect[1] == 0.f && psConstants.effect[2] == 0.f && psConstants.effect[3] == 0.f
-	                  && !m_waterSurface && !m_pixelLighting && m_specularStrength <= 0.f && !reliefMapsEnabled()
-	                  && psConstants.stages[1][2] == 0 && psConstants.stages[2][2] == 0);
+	                  && !(m_pixelLighting && type == VertexWorld));
 	if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
 	} else {

@@ -1018,13 +1018,11 @@ bool VulkanRenderer::createImageTarget(ImageTarget & target, VkFormat format, Vk
 	image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-	const bool transient = (usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) != 0;
 	VmaAllocationCreateInfo allocation = {};
 	allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-	if(transient) {
+	allocation.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+	if((usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT) != 0) {
 		allocation.preferredFlags = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
-	} else {
-		allocation.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 	}
 
 	if(!checkVk(vmaCreateImage(m_allocator, &image, &allocation, &target.image, &target.allocation, nullptr),
@@ -1510,7 +1508,7 @@ void VulkanRenderer::transition(ImageTarget & target, VkImageLayout layout, VkIm
 void VulkanRenderer::flushPendingClear(RenderTargetSlot slot) {
 
 	PendingClear & pending = m_pendingClear[slot];
-	if(!pending.color && !(slot == TargetScene && m_bloom && pending.stencil)) {
+	if(!pending.color && !(slot == TargetScene && m_sceneStencilView != VK_NULL_HANDLE && pending.stencil)) {
 		return;
 	}
 

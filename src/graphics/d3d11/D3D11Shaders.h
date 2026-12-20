@@ -33,15 +33,15 @@
 static const char d3d11ShaderSource[] = R"HLSL(
 
 #ifdef __spirv__
-typedef min16float half_t;
-typedef min16float2 half2_t;
-typedef min16float3 half3_t;
-typedef min16float4 half4_t;
+#define half_t min16float
+#define half2_t min16float2
+#define half3_t min16float3
+#define half4_t min16float4
 #else
-typedef float half_t;
-typedef float2 half2_t;
-typedef float3 half3_t;
-typedef float4 half4_t;
+#define half_t float
+#define half2_t float2
+#define half3_t float3
+#define half4_t float4
 #endif
 
 cbuffer VSConstants : register(b0) {
