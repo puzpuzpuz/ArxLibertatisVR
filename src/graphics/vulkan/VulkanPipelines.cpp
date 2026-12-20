@@ -337,7 +337,8 @@ bool VulkanRenderer::createPipelineResources() {
 
 	// Static zeroed LightConstants bound whenever no per-pixel lights are active
 	{
-		VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+		VkBufferCreateInfo info = {};
+		info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
 		info.size = sizeof(LightConstants);
 		info.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
 		info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -704,13 +705,14 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	if(m_state.getAlphaCutout()) {
 		arx_assert_msg(blendSrc != BlendInvSrcAlpha && blendDst != BlendSrcAlpha,
 		               "inverted alpha blending combined with alpha test makes no sense");
+		bool skipBlendDiscard = !m_state.getDepthWrite() && !stencilMark && !config.vr.blendSpriteDiscard;
 		if(blendSrc == BlendOne && blendDst == BlendZero) {
 			alphaTest = useSS ? TestSS : useA2C ? TestA2C : TestStrict;
 		} else if(blendSrc == BlendOne && blendDst == BlendOne) {
 			blendSrc = BlendSrcAlpha;
-			alphaTest = (!m_state.getDepthWrite() && !stencilMark) ? TestNone : TestConservative;
+			alphaTest = skipBlendDiscard ? TestNone : TestConservative;
 		} else if(blendSrc == BlendSrcAlpha && (blendDst == BlendOne || blendDst == BlendInvSrcAlpha)) {
-			alphaTest = (!m_state.getDepthWrite() && !stencilMark) ? TestNone : TestConservative;
+			alphaTest = skipBlendDiscard ? TestNone : TestConservative;
 		} else if(blendSrc == BlendSrcAlpha || blendDst == BlendInvSrcAlpha) {
 			alphaTest = TestConservative;
 		} else {
