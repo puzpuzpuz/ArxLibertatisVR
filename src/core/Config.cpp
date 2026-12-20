@@ -165,9 +165,7 @@ constexpr const bool
 	vrFullMouse = false,
 	vrShieldBlock = true,
 	vrNpcContact = true,
-	vrImprovedRuneDrawing = false,
-	vrSingleSubmit = true,
-	vrBlendSpriteDiscard = false;
+	vrImprovedRuneDrawing = false;
 
 #ifdef ARX_DEBUG
 const bool allowConsole = true;
@@ -397,9 +395,7 @@ constexpr const std::string_view
 	vrWindowResolution = "window_resolution",
 	vrVignette = "vignette",
 	vrMSAASamples = "msaa_samples",
-	vrRefreshRate = "refresh_rate",
-	vrSingleSubmit = "single_submit",
-	vrBlendSpriteDiscard = "blend_sprite_discard";
+	vrRefreshRate = "refresh_rate";
 
 // Input key options
 constexpr const std::string_view actions[NUM_ACTION_KEY] = {
@@ -726,8 +722,6 @@ bool Config::save() {
 	writer.writeKey(Key::vrVignette, vr.vignette);
 	writer.writeKey(Key::vrMSAASamples, vr.msaaSamples);
 	writer.writeKey(Key::vrRefreshRate, vr.refreshRate);
-	writer.writeKey(Key::vrSingleSubmit, vr.singleSubmit);
-	writer.writeKey(Key::vrBlendSpriteDiscard, vr.blendSpriteDiscard);
 
 	// key
 	writer.beginSection(Section::Key);
@@ -938,8 +932,6 @@ bool Config::init(const fs::path & file) {
 	vr.vignette = glm::clamp(reader.getKey(Section::VR, Key::vrVignette, Default::vrVignette), 0, 3);
 	vr.msaaSamples = (reader.getKey(Section::VR, Key::vrMSAASamples, Default::vrMSAASamples) <= 2) ? 2 : 4;
 	vr.refreshRate = std::max(reader.getKey(Section::VR, Key::vrRefreshRate, Default::vrRefreshRate), 0);
-	vr.singleSubmit = reader.getKey(Section::VR, Key::vrSingleSubmit, Default::vrSingleSubmit);
-	vr.blendSpriteDiscard = reader.getKey(Section::VR, Key::vrBlendSpriteDiscard, Default::vrBlendSpriteDiscard);
 
 	// Get action key settings
 	for(size_t i = 0; i < NUM_ACTION_KEY; i++) {
