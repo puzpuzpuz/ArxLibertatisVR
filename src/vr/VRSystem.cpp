@@ -1585,16 +1585,26 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 		return;
 	}
 
+	bool hasAcquiredEye = false;
 	for(size_t eye = 0; eye < EyeCount; eye++) {
 		u64 image = acquireEyeImage(eye);
 		if(!image) {
 			continue;
 		}
+		hasAcquiredEye = true;
 		{
 			VRPerfTimer copyTimer(VRPerfImageCopy);
 			m_graphics->copyEyeToImage(eye, image);
 		}
 		if(!m_graphics->defersSwapchainRelease()) {
+			releaseEyeImage(eye);
+		}
+	}
+
+	if(m_graphics->defersSwapchainRelease() && !config.vr.singleSubmit && hasAcquiredEye) {
+		// Split-submit mode: kick off the 3D scene on the GPU before CPU HUD recording and UI swapchain waits
+		m_graphics->submitFrame();
+		for(size_t eye = 0; eye < EyeCount; eye++) {
 			releaseEyeImage(eye);
 		}
 	}
