@@ -24,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -53,6 +54,7 @@ ASTC_GL_FORMATS = {
 
 # Extension priority matches TextureContainer::LoadFile()
 TEXTURE_EXT_PRIORITY = {
+    ".ktx": 6,
     ".png": 5,
     ".jpg": 4,
     ".jpeg": 3,
@@ -64,8 +66,14 @@ TEXTURE_EXT_PRIORITY = {
 NO_COLOR_KEY_PREFIXES = (
     "graph/particles/",
     "graph/interface/",
+    "graph/levels/",
     "misc/",
 )
+
+
+def is_ui_icon(rel_stem: str) -> bool:
+    """True for UI / item icon textures (including graph/obj3d/interactive/.../*[icon])."""
+    return rel_stem.endswith("[icon]")
 
 
 def find_astcenc(explicit_path: str | None) -> str:
@@ -103,6 +111,8 @@ def normalize_game_relpath(raw_path: str) -> str | None:
         return None
 
     lower_parts = [seg.lower() for seg in parts]
+    if any(seg in ("", ".", "..") for seg in lower_parts):
+        return None
     # Find root game folder (graph/ or misc/)
     for idx, seg in enumerate(lower_parts):
         if seg in ("graph", "misc"):
@@ -164,13 +174,43 @@ def collect_inputs(inputs: list[str]) -> tuple[dict[str, tuple[str, str, str]], 
     return clean_textures, other_files
 
 
-def read_source_bytes(src: str, inner: str) -> bytes:
-    if src.startswith("file:"):
-        return Path(src[5:]).read_bytes()
-    if src.startswith("zip:"):
-        with zipfile.ZipFile(src[4:], "r") as zf:
+class SourceReader:
+    """Thread-safe reader that caches open ZipFile handles per worker thread."""
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._all_zips: list[zipfile.ZipFile] = []
+
+    def read_bytes(self, src: str, inner: str) -> bytes:
+        if src.startswith("file:"):
+            return Path(src[5:]).read_bytes()
+        if src.startswith("zip:"):
+            zip_path = src[4:]
+            cache: dict[str, zipfile.ZipFile] = getattr(self._local, "zips", None)
+            if cache is None:
+                cache = {}
+                self._local.zips = cache
+            zf = cache.get(zip_path)
+            if zf is None:
+                zf = zipfile.ZipFile(zip_path, "r")
+                cache[zip_path] = zf
+                with self._lock:
+                    self._all_zips.append(zf)
             return zf.read(inner)
-    raise ValueError(f"Unknown source: {src}")
+        raise ValueError(f"Unknown source: {src}")
+
+    def close(self) -> None:
+        with self._lock:
+            for zf in self._all_zips:
+                zf.close()
+            self._all_zips.clear()
+
+    def __enter__(self) -> "SourceReader":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
 
 def bleed_rgb_into_transparent(rgb: Image.Image, alpha: Image.Image, passes: int = 3) -> Image.Image:
@@ -245,8 +285,8 @@ def prepare_image(raw_bytes: bytes, rel_stem: str, ext: str, max_size: int, opaq
         rgb = bleed_rgb_into_transparent(im.convert("RGB"), im.getchannel("A"), passes=3)
         im = Image.merge("RGBA", (*rgb.split(), im.getchannel("A")))
 
-    # Optional resolution cap (only on 3D textures; never resize 2D UI)
-    is_3d_tex = rel_stem.startswith("graph/obj3d/")
+    # Optional resolution cap (only on 3D textures; never resize 2D UI or item [icon] textures)
+    is_3d_tex = rel_stem.startswith("graph/obj3d/") and not is_ui_icon(rel_stem)
     if max_size > 0 and is_3d_tex and max(im.width, im.height) > max_size:
         scale = max_size / float(max(im.width, im.height))
         new_w = max(1, int(round(im.width * scale)))
@@ -313,6 +353,7 @@ def convert_one(
     src: str,
     inner: str,
     ext: str,
+    reader: SourceReader,
     out_dir: Path,
     astcenc_bin: str,
     opaque_block: str,
@@ -322,7 +363,7 @@ def convert_one(
     opaque_threshold: float,
     tmp_root: str,
 ) -> tuple[str, int, int, int, int, bool]:
-    raw_bytes = read_source_bytes(src, inner)
+    raw_bytes = reader.read_bytes(src, inner)
     im, has_alpha, (orig_w, orig_h) = prepare_image(raw_bytes, rel_stem, ext, max_size, opaque_threshold)
     w, h = im.size
 
@@ -387,66 +428,75 @@ def main() -> int:
     print(f"Found {len(textures)} unique textures and {len(other_files)} non-texture assets across {len(args.inputs)} input(s)")
     print(f"Using {astcenc_bin} | opaque={args.opaque_block} alpha={args.alpha_block} quality={args.quality} max_size={args.max_size} jobs={args.jobs}")
 
-    # Copy non-texture assets (e.g. .ftl models)
-    for rel, (src, inner) in sorted(other_files.items()):
-        dest = out_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(read_source_bytes(src, inner))
-
-    to_convert = []
-    copied_raw = 0
-    for rel_stem, (src, inner, ext) in sorted(textures.items()):
-        if args.only_3d and not rel_stem.startswith("graph/obj3d/"):
-            dest = out_dir / f"{rel_stem}{ext}"
+    with SourceReader() as reader:
+        # Copy non-texture assets (e.g. .ftl models)
+        for rel, (src, inner) in sorted(other_files.items()):
+            dest = out_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(read_source_bytes(src, inner))
-            copied_raw += 1
-        elif rel_stem.startswith("graph/particles/") or rel_stem.startswith("graph/interface/"):
-            # Keep UI icons (CreateHalo / pixel-size dependent) and Intensity particles raw
-            dest = out_dir / f"{rel_stem}{ext}"
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(read_source_bytes(src, inner))
-            copied_raw += 1
-        else:
-            to_convert.append((rel_stem, src, inner, ext))
+            dest.write_bytes(reader.read_bytes(src, inner))
 
-    total_src_disk = 0
-    total_out_disk = 0
-    total_raw_vram = 0
-    total_astc_vram = 0
-    alpha_count = 0
-    opaque_count = 0
-    done = 0
+        to_convert = []
+        copied_raw = 0
+        copied_ktx = 0
+        for rel_stem, (src, inner, ext) in sorted(textures.items()):
+            if ext == ".ktx":
+                dest = out_dir / f"{rel_stem}.ktx"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(reader.read_bytes(src, inner))
+                copied_ktx += 1
+            elif args.only_3d and not rel_stem.startswith("graph/obj3d/"):
+                dest = out_dir / f"{rel_stem}{ext}"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(reader.read_bytes(src, inner))
+                copied_raw += 1
+            elif rel_stem.startswith("graph/particles/") or rel_stem.startswith("graph/interface/") or is_ui_icon(rel_stem):
+                # Keep UI/item icons (CreateHalo / pixel-size dependent) and Intensity particles raw
+                dest = out_dir / f"{rel_stem}{ext}"
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(reader.read_bytes(src, inner))
+                copied_raw += 1
+            else:
+                to_convert.append((rel_stem, src, inner, ext))
 
-    with tempfile.TemporaryDirectory(prefix="arx-astc-") as tmp_root:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = [
-                pool.submit(
-                    convert_one,
-                    rel_stem, src, inner, ext,
-                    out_dir, astcenc_bin,
-                    args.opaque_block, args.alpha_block, args.quality,
-                    args.max_size, args.opaque_threshold, tmp_root,
-                )
-                for (rel_stem, src, inner, ext) in to_convert
-            ]
-            for fut in concurrent.futures.as_completed(futures):
-                _, src_sz, out_sz, raw_vram, astc_vram, has_alpha = fut.result()
-                total_src_disk += src_sz
-                total_out_disk += out_sz
-                total_raw_vram += raw_vram
-                total_astc_vram += astc_vram
-                if has_alpha:
-                    alpha_count += 1
-                else:
-                    opaque_count += 1
-                done += 1
-                if done % 100 == 0 or done == len(to_convert):
-                    print(f"  Converted {done}/{len(to_convert)} ({time.monotonic() - t0:.1f}s)...", flush=True)
+        total_src_disk = 0
+        total_out_disk = 0
+        total_raw_vram = 0
+        total_astc_vram = 0
+        alpha_count = 0
+        opaque_count = 0
+        done = 0
+
+        with tempfile.TemporaryDirectory(prefix="arx-astc-") as tmp_root:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+                futures = [
+                    pool.submit(
+                        convert_one,
+                        rel_stem, src, inner, ext,
+                        reader, out_dir, astcenc_bin,
+                        args.opaque_block, args.alpha_block, args.quality,
+                        args.max_size, args.opaque_threshold, tmp_root,
+                    )
+                    for (rel_stem, src, inner, ext) in to_convert
+                ]
+                for fut in concurrent.futures.as_completed(futures):
+                    _, src_sz, out_sz, raw_vram, astc_vram, has_alpha = fut.result()
+                    total_src_disk += src_sz
+                    total_out_disk += out_sz
+                    total_raw_vram += raw_vram
+                    total_astc_vram += astc_vram
+                    if has_alpha:
+                        alpha_count += 1
+                    else:
+                        opaque_count += 1
+                    done += 1
+                    if done % 100 == 0 or done == len(to_convert):
+                        print(f"  Converted {done}/{len(to_convert)} ({time.monotonic() - t0:.1f}s)...", flush=True)
 
     elapsed = time.monotonic() - t0
     print(f"\nDone in {elapsed:.1f}s!")
     print(f"  Converted to ASTC .ktx : {done} (opaque {args.opaque_block}: {opaque_count}, alpha {args.alpha_block}: {alpha_count})")
+    if copied_ktx:
+        print(f"  Copied existing .ktx   : {copied_ktx}")
     if copied_raw:
         print(f"  Copied raw (UI/FX)     : {copied_raw}")
     print(f"  Copied non-textures    : {len(other_files)}")

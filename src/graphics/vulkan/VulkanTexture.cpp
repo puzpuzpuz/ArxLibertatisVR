@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -365,9 +366,20 @@ bool VulkanTexture::loadCompressed(const res::path & filename) {
 	uint32_t bytesOfKeyValueData   = readU32LE(hdr + 48);
 
 	if(endianness != 0x04030201u || glType != 0 || glFormat != 0
+	   || (glBaseInternalFormat != 0x1907u && glBaseInternalFormat != 0x1908u)
 	   || pixelWidth == 0 || pixelHeight == 0 || pixelDepth != 0
 	   || numberOfArrayElements != 0 || numberOfFaces != 1) {
 		LogError << "Unsupported KTX header fields in " << filename;
+		return false;
+	}
+
+	uint32_t maxDim = m_renderer->maxImageDimension2D();
+	if(maxDim == 0 || maxDim > uint32_t(std::numeric_limits<s32>::max())) {
+		maxDim = uint32_t(std::numeric_limits<s32>::max());
+	}
+	if(pixelWidth > maxDim || pixelHeight > maxDim) {
+		LogError << "KTX texture dimensions " << pixelWidth << "x" << pixelHeight
+		         << " exceed device limit " << maxDim << " in " << filename;
 		return false;
 	}
 
@@ -377,11 +389,11 @@ bool VulkanTexture::loadCompressed(const res::path & filename) {
 		return false;
 	}
 
-	size_t offset = 64 + size_t(bytesOfKeyValueData);
-	if(offset > buffer.size()) {
+	if(size_t(bytesOfKeyValueData) > buffer.size() - 64) {
 		LogError << "Truncated KTX key-value data in " << filename;
 		return false;
 	}
+	size_t offset = 64 + size_t(bytesOfKeyValueData);
 
 	uint32_t fileLevels = std::max(numberOfMipmapLevels, uint32_t(1));
 	uint32_t maxLevels = vulkanMipLevels(pixelWidth, pixelHeight);
@@ -399,7 +411,7 @@ bool VulkanTexture::loadCompressed(const res::path & filename) {
 	VkDeviceSize totalBytes = 0;
 
 	for(uint32_t level = 0; level < levels; level++) {
-		if(offset + 4 > buffer.size()) {
+		if(buffer.size() - offset < 4) {
 			LogError << "Truncated KTX mip header in " << filename;
 			return false;
 		}
@@ -408,11 +420,11 @@ bool VulkanTexture::loadCompressed(const res::path & filename) {
 
 		uint32_t mipWidth = std::max(pixelWidth >> level, uint32_t(1));
 		uint32_t mipHeight = std::max(pixelHeight >> level, uint32_t(1));
-		uint32_t blocksX = (mipWidth + astc.blockWidth - 1) / astc.blockWidth;
-		uint32_t blocksY = (mipHeight + astc.blockHeight - 1) / astc.blockHeight;
+		uint32_t blocksX = uint32_t((uint64_t(mipWidth) + astc.blockWidth - 1) / astc.blockWidth);
+		uint32_t blocksY = uint32_t((uint64_t(mipHeight) + astc.blockHeight - 1) / astc.blockHeight);
 		uint64_t expectedBytes = uint64_t(blocksX) * blocksY * 16u;
 
-		if(imageSize != expectedBytes || offset + size_t(imageSize) > buffer.size()) {
+		if(imageSize != expectedBytes || size_t(imageSize) > buffer.size() - offset) {
 			LogError << "Invalid KTX mip " << level << " size in " << filename;
 			return false;
 		}
@@ -420,7 +432,12 @@ bool VulkanTexture::loadCompressed(const res::path & filename) {
 		slices.push_back({ offset, totalBytes, imageSize, mipWidth, mipHeight });
 		totalBytes += imageSize;
 		offset += size_t(imageSize);
-		offset += (4 - (imageSize & 3u)) & 3u;
+		size_t pad = (4 - (imageSize & 3u)) & 3u;
+		if(pad > buffer.size() - offset) {
+			offset = buffer.size();
+		} else {
+			offset += pad;
+		}
 	}
 
 	bool hasAlphaChannel = (glBaseInternalFormat == 0x1908u); // GL_RGBA vs GL_RGB

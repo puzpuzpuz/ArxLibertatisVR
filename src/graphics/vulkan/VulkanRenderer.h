@@ -198,6 +198,7 @@ public:
 
 	VkDevice device() const { return m_device; }
 	VmaAllocator allocator() const { return m_allocator; }
+	uint32_t maxImageDimension2D() const { return m_properties.limits.maxImageDimension2D; }
 
 	/*!
 	 * Command buffer for copies into textures, submitted before the commands of the current frame

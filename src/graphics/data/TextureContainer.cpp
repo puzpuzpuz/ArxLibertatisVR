@@ -49,6 +49,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #include <stddef.h>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -121,25 +122,32 @@ TextureContainer::~TextureContainer() {
 
 bool TextureContainer::LoadFile(const res::path & strPathname) {
 	
-	res::path tempPath = strPathname;
-	bool foundPath = false;
+	res::path ktxPath;
+	bool hasKtx = false;
 	if(!(m_dwFlags & Intensity) && GRenderer->supportsASTC()) {
-		foundPath = g_resources->getFile(tempPath.append(".ktx")) != nullptr;
-		if(!foundPath) {
-			tempPath = strPathname;
-		}
-	}
-	if(!foundPath) {
-		foundPath = g_resources->getFile(tempPath.append(".png")) != nullptr;
-		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("jpg"));
-		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("jpeg"));
-		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("bmp"));
-		foundPath = foundPath || g_resources->getFile(tempPath.set_ext("tga"));
+		ktxPath = strPathname;
+		ktxPath.append(".ktx");
+		hasKtx = g_resources->getFile(ktxPath) != nullptr;
 	}
 
-	if(!foundPath) {
-		LogError << strPathname << " not found";
-		return false;
+	auto findUncompressedPath = [&strPathname](res::path & outPath) {
+		outPath = strPathname;
+		bool found = g_resources->getFile(outPath.append(".png")) != nullptr;
+		found = found || g_resources->getFile(outPath.set_ext("jpg"));
+		found = found || g_resources->getFile(outPath.set_ext("jpeg"));
+		found = found || g_resources->getFile(outPath.set_ext("bmp"));
+		found = found || g_resources->getFile(outPath.set_ext("tga"));
+		return found;
+	};
+
+	res::path tempPath;
+	bool foundFallback = false;
+	if(!hasKtx) {
+		foundFallback = findUncompressedPath(tempPath);
+		if(!foundFallback) {
+			LogError << strPathname << " not found";
+			return false;
+		}
 	}
 	
 	delete m_pTexture, m_pTexture = nullptr;
@@ -148,23 +156,41 @@ bool TextureContainer::LoadFile(const res::path & strPathname) {
 		return false;
 	}
 	
-	Texture::TextureFlags flags = 0;
-	
-	if(!(m_dwFlags & NoColorKey) && tempPath.ext() == ".bmp") {
-		flags |= Texture::ApplyColorKey;
-	}
+	Texture::TextureFlags baseFlags = 0;
 	
 	if(!(m_dwFlags & NoMipmap)) {
-		flags |= Texture::HasMipmaps;
+		baseFlags |= Texture::HasMipmaps;
 	}
 	
 	if(m_dwFlags & Intensity) {
-		flags |= Texture::Intensity;
+		baseFlags |= Texture::Intensity;
 	}
-	
-	if(!m_pTexture->create(tempPath, flags)) {
-		LogError << "Error creating texture " << tempPath;
-		return false;
+
+	bool loaded = false;
+	if(hasKtx) {
+		if(m_pTexture->create(ktxPath, baseFlags)) {
+			loaded = true;
+		} else {
+			LogWarning << "Failed to load compressed texture " << ktxPath << ", falling back to uncompressed";
+			foundFallback = findUncompressedPath(tempPath);
+		}
+	}
+
+	if(!loaded) {
+		if(!foundFallback) {
+			LogError << strPathname << " not found";
+			return false;
+		}
+
+		Texture::TextureFlags flags = baseFlags;
+		if(!(m_dwFlags & NoColorKey) && tempPath.ext() == ".bmp") {
+			flags |= Texture::ApplyColorKey;
+		}
+
+		if(!m_pTexture->create(tempPath, flags)) {
+			LogError << "Error creating texture " << tempPath;
+			return false;
+		}
 	}
 	
 	m_size = m_pTexture->getSize();
@@ -240,13 +266,31 @@ bool TextureContainer::CreateHalo() {
 	
 	Image im;
 	
-	size_t width = size_t(m_size.x) + HALO_RADIUS * 2;
-	size_t height = size_t(m_size.y) + HALO_RADIUS * 2;
+	size_t targetWidth = size_t(m_size.x);
+	size_t targetHeight = size_t(m_size.y);
+	size_t width = targetWidth + HALO_RADIUS * 2;
+	size_t height = targetHeight + HALO_RADIUS * 2;
 	im.create(width, height, srcImage.getFormat());
 	
 	// Center the image, offset by radius to contain the edges of the blur
 	im.clear();
-	im.copy(srcImage, HALO_RADIUS, HALO_RADIUS);
+	if(srcImage.getWidth() == targetWidth && srcImage.getHeight() == targetHeight) {
+		im.copy(srcImage, HALO_RADIUS, HALO_RADIUS);
+	} else if(srcImage.getWidth() > 0 && srcImage.getHeight() > 0) {
+		// Resample fallback image when its dimensions differ from the loaded .ktx texture
+		size_t bpp = srcImage.getNumChannels();
+		const u8 * srcData = srcImage.getData();
+		u8 * dstData = im.getData();
+		for(size_t y = 0; y < targetHeight; y++) {
+			size_t sy = y * srcImage.getHeight() / targetHeight;
+			const u8 * srcRow = srcData + sy * srcImage.getWidth() * bpp;
+			u8 * dstRow = dstData + ((y + HALO_RADIUS) * width + HALO_RADIUS) * bpp;
+			for(size_t x = 0; x < targetWidth; x++) {
+				size_t sx = x * srcImage.getWidth() / targetWidth;
+				std::memcpy(dstRow + x * bpp, srcRow + sx * bpp, bpp);
+			}
+		}
+	}
 	
 	// Convert image to grayscale, and turn it to black & white
 	im.toGrayscale(Image::Format_L8);
