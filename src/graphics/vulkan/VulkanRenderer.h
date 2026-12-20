@@ -633,7 +633,10 @@ private:
 
 	// Shaders and pipelines
 	VkShaderModule m_vertexShaders[VertexTypeCount];
+	VkShaderModule m_vertexShadersSimple[VertexTypeCount];
 	VkShaderModule m_pixelShader;
+	VkShaderModule m_pixelShaderSimple;
+	VkShaderModule m_pixelShaderCutout;
 	VkShaderModule m_pixelShaderSampleShading;
 	VkDescriptorSetLayout m_descriptorSetLayout;
 	VkPipelineLayout m_pipelineLayout;
