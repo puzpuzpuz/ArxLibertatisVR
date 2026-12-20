@@ -309,11 +309,6 @@ public:
 		//! Headset display refresh rate in Hz (0 = system default, requires XR_FB_display_refresh_rate)
 		int refreshRate;
 
-		//! Consolidate eye and UI Vulkan work into a single vkQueueSubmit in VRSystem::endFrame()
-		bool singleSubmit;
-		//! Discard alpha == 0 pixels on non-depth-writing blended sprites instead of skipping alpha test
-		bool blendSpriteDiscard;
-
 		//! A shield raised towards a melee attacker blocks part of the hit, more with the Defense skill (VRCombat)
 		bool shieldBlock;
 
