@@ -674,11 +674,10 @@ PSOutput psMain(PSInput input
 	[branch] if(relief && reliefParams.x > 0) {
 		float scale = rsqrt(max(max(dot(gradU, gradU), dot(gradV, gradV)), 1e-20));
 		// Height grows with the brightness, the surface normal leans against the slope
-		float4 reliefData = cachedRelief;
 		[branch] if(!hasReliefSample) {
-			reliefData = reliefMap.SampleGrad(sampler0, uv0, dx0, dy0);
+			cachedRelief = reliefMap.SampleGrad(sampler0, uv0, dx0, dy0);
 		}
-		float2 slope = (reliefData.rg * 2 - 1) * reliefParams.x;
+		float2 slope = (cachedRelief.rg * 2 - 1) * reliefParams.x;
 		float3 bumped = normalize(normal - (gradU * slope.x + gradV * slope.y) * scale);
 		if(all(isfinite(bumped))) {
 			normal = bumped;
@@ -726,7 +725,7 @@ PSOutput psMain(PSInput input
 		modelReliefLighting(input.world, flatNormal, normal, lightCount.z, flatLight, bumpedLight);
 		const float ambient = 0.15;
 		color.rgb *= clamp((bumpedLight + ambient) / (flatLight + ambient), 0.6, 1.6);
-		float height = reliefMap.SampleGrad(sampler0, uv0, dx0, dy0).b;
+		float height = cachedRelief.b;
 		color.rgb *= 1 - saturate((0.5 - height) * 2) * 0.5 * reliefParams.z;
 	}
 	// The light that reaches the surface, which the dynamic shadows take away from

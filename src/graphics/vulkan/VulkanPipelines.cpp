@@ -827,13 +827,16 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	}
 	descriptors.views[3] = m_whiteTexture->view();
 
+	// Blended VertexWorld draws are POLY_TRANS world polygons with zero normals (see Mesh.cpp) and skip relief/lighting
+	bool opaqueWorld = (type == VertexWorld && !m_state.isBlendEnabled());
+
 	// Material of the main texture, same as the Direct3D 11 backend (without the model tessellation)
 	if(stage0Texture) {
 
 		const TextureMaterial & material = stage0Texture->material();
 
-		// Relief map for normal mapping and parallax mapping of world geometry (generated lazily on first draw)
-		if(type == VertexWorld && reliefMapsEnabled()) {
+		// Relief map for normal mapping and parallax mapping of opaque world geometry (generated lazily on first draw)
+		if(opaqueWorld && reliefMapsEnabled()) {
 			if(!stage0Texture->reliefView()) {
 				stage0Texture->updateReliefMap();
 			}
@@ -846,7 +849,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 		}
 
 		// Highlights from the material of the main texture
-		if((type == VertexWorld || (type == VertexTL && m_drawingScene)) && m_specularStrength > 0.f) {
+		if((opaqueWorld || (type == VertexTL && m_drawingScene)) && m_specularStrength > 0.f) {
 			psConstants.specular[0] = material.strength * m_specularStrength * SpecularScale;
 			psConstants.specular[1] = material.exponent;
 			psConstants.specular[2] = material.metallic;
@@ -927,7 +930,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	bool useSimple = (noSpecialEffects
 	                  && psConstants.stages[0][3] == 0
 	                  && psConstants.specular[0] == 0.f
-	                  && !(m_pixelLighting && type == VertexWorld));
+	                  && !(m_pixelLighting && opaqueWorld));
 	bool useWorldRelief = (!useSimple && noSpecialEffects
 	                       && type == VertexWorld && alphaTest == TestNone);
 	if(useSimple) {
