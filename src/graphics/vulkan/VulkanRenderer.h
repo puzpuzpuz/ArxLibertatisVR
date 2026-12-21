@@ -254,8 +254,9 @@ public:
 
 	//! Apply the effects to the stereo scene and draw it into the stereo output, false if no scene was rendered
 	bool finishStereoScene();
-	//! Copy one eye of the stereo output into an image of the VR runtime (in the color attachment layout)
-	void copyStereoEyeToImage(size_t eye, VkImage image, uint32_t targetLayer = 0);
+	//! Copy one eye of the stereo output into an image of the VR runtime (in the color attachment layout), false if
+	//! the image was not written
+	bool copyStereoEyeToImage(size_t eye, VkImage image, uint32_t targetLayer = 0);
 
 	/*!
 	 * The interface layer: everything except the 3D scene is rendered into this target of the window size instead
@@ -311,6 +312,7 @@ private:
 
 	struct RuntimeImageViews {
 		VkImageView layerViews[2] = {};
+		bool failed[2] = {}; //!< Creating the view failed, not retried (and logged) every frame
 	};
 
 	enum RenderTargetSlot {
@@ -538,8 +540,10 @@ private:
 	 * Draw a part of a sampled image into an image of the VR runtime (in the color attachment layout), see
 	 * VulkanPostProcess.cpp: on Quest (Adreno) recording vkCmdCopyImage into these images blocks the CPU until the GPU
 	 * has finished all earlier work
+	 *
+	 * \return false if the image was not written (no view of it and no copy fallback allowed)
 	 */
-	void drawToRuntimeImage(ImageTarget & source, VkImageView sourceView, const Vec2i & sourceSize,
+	bool drawToRuntimeImage(ImageTarget & source, VkImageView sourceView, const Vec2i & sourceSize,
 	                        const Rect & area, VkImage image, uint32_t targetLayer = 0,
 	                        bool allowCopyFallback = true);
 	VkImageView getRuntimeImageView(VkImage image, uint32_t layer = 0);

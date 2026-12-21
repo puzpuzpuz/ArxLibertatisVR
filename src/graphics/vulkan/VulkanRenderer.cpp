@@ -1062,7 +1062,9 @@ bool VulkanRenderer::createImageTarget(ImageTarget & target, VkFormat format, Vk
 	view.viewType = (layers > 1) ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
 	view.format = format;
 	view.subresourceRange = { aspect, 0, 1, 0, layers };
+	// The handle is undefined after a failure, it must not reach the deferred destruction in releaseImageTarget()
 	if(!checkVk(vkCreateImageView(m_device, &view, nullptr, &target.view), "vkCreateImageView")) {
+		target.view = VK_NULL_HANDLE;
 		releaseImageTarget(target);
 		return false;
 	}
@@ -1073,6 +1075,7 @@ bool VulkanRenderer::createImageTarget(ImageTarget & target, VkFormat format, Vk
 			view.viewType = VK_IMAGE_VIEW_TYPE_2D;
 			view.subresourceRange = { aspect, 0, 1, i, 1 };
 			if(!checkVk(vkCreateImageView(m_device, &view, nullptr, &target.layerViews[i]), "vkCreateImageView")) {
+				target.layerViews[i] = VK_NULL_HANDLE;
 				releaseImageTarget(target);
 				return false;
 			}
@@ -2804,20 +2807,22 @@ void VulkanRenderer::copyToRuntimeImage(ImageTarget & source, const Rect & area,
 
 }
 
-void VulkanRenderer::copyStereoEyeToImage(size_t eye, VkImage image, uint32_t targetLayer) {
+bool VulkanRenderer::copyStereoEyeToImage(size_t eye, VkImage image, uint32_t targetLayer) {
 
 	if(!m_stereoOutput.image || m_stereoSize.x <= 0 || m_stereoSize.y <= 0 || eye >= 2) {
-		return;
+		return false;
 	}
 
+	// No copy fallback: eye swapchains lack TRANSFER_DST usage, see VRGraphicsVulkan::getEyeSwapchainUsage()
 	if(m_stereoOutput.layers > 1) {
-		drawToRuntimeImage(m_stereoOutput, m_stereoOutput.layerViews[eye], m_stereoSize,
-		                   Rect(m_stereoSize.x, m_stereoSize.y), image, targetLayer, false);
-	} else {
-		s32 width = m_stereoSize.x / 2;
-		drawToRuntimeImage(m_stereoOutput, m_stereoOutput.view, m_stereoSize,
-		                   Rect(s32(eye) * width, 0, s32(eye + 1) * width, m_stereoSize.y), image, targetLayer, false);
+		return drawToRuntimeImage(m_stereoOutput, m_stereoOutput.layerViews[eye], m_stereoSize,
+		                          Rect(m_stereoSize.x, m_stereoSize.y), image, targetLayer, false);
 	}
+
+	s32 width = m_stereoSize.x / 2;
+	return drawToRuntimeImage(m_stereoOutput, m_stereoOutput.view, m_stereoSize,
+	                          Rect(s32(eye) * width, 0, s32(eye + 1) * width, m_stereoSize.y), image, targetLayer,
+	                          false);
 
 }
 

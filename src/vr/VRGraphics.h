@@ -98,7 +98,8 @@ public:
 	 * \return false if nothing was rendered
 	 */
 	virtual bool endStereo(bool uiActive) = 0;
-	virtual void copyEyeToImage(size_t eye, u64 image) = 0;
+	//! \return false if the image was not written: the frame then has no projection layer, see VRSystem::endFrame()
+	virtual bool copyEyeToImage(size_t eye, u64 image) = 0;
 	//! Show the center of the left eye in the window, cropped to the window aspect ratio
 	virtual void drawEyeToWindow(const Vec2i & windowSize) = 0;
 	

@@ -485,8 +485,13 @@ VkImageView VulkanRenderer::getRuntimeImageView(VkImage image, uint32_t layer) {
 	arx_assert(layer < 2);
 
 	auto it = m_runtimeImageViews.find(image);
-	if(it != m_runtimeImageViews.end() && it->second.layerViews[layer]) {
-		return it->second.layerViews[layer];
+	if(it != m_runtimeImageViews.end()) {
+		if(it->second.layerViews[layer]) {
+			return it->second.layerViews[layer];
+		}
+		if(it->second.failed[layer]) {
+			return VK_NULL_HANDLE;
+		}
 	}
 
 	/*
@@ -500,7 +505,9 @@ VkImageView VulkanRenderer::getRuntimeImageView(VkImage image, uint32_t layer) {
 	viewInfo.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, layer, 1 };
 	VkImageView view = VK_NULL_HANDLE;
 	if(vkCreateImageView(m_device, &viewInfo, nullptr, &view) != VK_SUCCESS) {
-		LogError << "Failed to create a Vulkan view of an OpenXR image";
+		LogError << "Failed to create a Vulkan view of layer " << layer << " of an OpenXR image";
+		// Remembered until the swapchain is released, see releaseRuntimeImageViews()
+		m_runtimeImageViews[image].failed[layer] = true;
 		return VK_NULL_HANDLE;
 	}
 
@@ -566,12 +573,12 @@ void VulkanRenderer::clearRuntimeImageViews() {
 
 }
 
-void VulkanRenderer::drawToRuntimeImage(ImageTarget & source, VkImageView sourceView, const Vec2i & sourceSize,
+bool VulkanRenderer::drawToRuntimeImage(ImageTarget & source, VkImageView sourceView, const Vec2i & sourceSize,
                                         const Rect & area, VkImage image, uint32_t targetLayer,
                                         bool allowCopyFallback) {
 
 	if(!source.image || !image || area.width() <= 0 || area.height() <= 0 || sourceSize.x <= 0 || sourceSize.y <= 0) {
-		return;
+		return false;
 	}
 
 	beginFrame();
@@ -580,8 +587,9 @@ void VulkanRenderer::drawToRuntimeImage(ImageTarget & source, VkImageView source
 	if(!view) {
 		if(allowCopyFallback && targetLayer == 0 && source.layers == 1) {
 			copyToRuntimeImage(source, area, image);
+			return true;
 		}
-		return;
+		return false;
 	}
 
 	Vec2i size(area.width(), area.height());
@@ -605,8 +613,9 @@ void VulkanRenderer::drawToRuntimeImage(ImageTarget & source, VkImageView source
 	VkCommandBuffer commands = m_frames[m_frameIndex].commands;
 	m_cmdBeginRendering(commands, &rendering);
 	VkPipeline pipeline = getPostPipeline(m_blitPixelShader, "psBlit", m_blitLayout, m_colorFormat, false);
-	if(drawPostPass(pipeline, m_blitLayout, sourceView ? sourceView : source.view, sourceRect, nullptr, 0, size,
-	                FullRect)) {
+	bool drawn = drawPostPass(pipeline, m_blitLayout, sourceView ? sourceView : source.view, sourceRect, nullptr, 0,
+	                          size, FullRect);
+	if(drawn) {
 		vkCmdDraw(commands, 3, 1, 0, 0);
 		m_stats.draws++;
 	}
@@ -615,6 +624,7 @@ void VulkanRenderer::drawToRuntimeImage(ImageTarget & source, VkImageView source
 	// The next draw binds its own state
 	invalidateBoundState();
 
+	return drawn;
 }
 
 std::vector<Vec4f> VulkanRenderer::sceneRegions() const {

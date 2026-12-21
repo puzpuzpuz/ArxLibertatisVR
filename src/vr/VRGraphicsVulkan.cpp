@@ -77,7 +77,8 @@ public:
 	void setMultiviewSwapchain(bool enabled) override { m_multiviewSwapchain = enabled; }
 	//! The images are drawn into through a view with the renderer's (non-sRGB) format, see drawToRuntimeImage()
 	XrSwapchainUsageFlags getExtraSwapchainUsage() const override { return XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT; }
-	//! Eye swapchains are drawn into via a graphics pass (never vkCmdCopyImage), omitting TRANSFER_DST_BIT
+	//! Eye swapchains are drawn into via a graphics pass (never vkCmdCopyImage), omitting TRANSFER_DST_BIT: if the
+	//! renderer cannot create a view of an eye image, copyEyeToImage() fails and the frame skips the projection layer
 	XrSwapchainUsageFlags getEyeSwapchainUsage() const override {
 		return XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | getExtraSwapchainUsage();
 	}
@@ -96,7 +97,7 @@ public:
 	void destroyStereoTarget() override { }
 	bool beginStereo(const std::vector<StereoView> & views) override;
 	bool endStereo(bool uiActive) override;
-	void copyEyeToImage(size_t eye, u64 image) override;
+	bool copyEyeToImage(size_t eye, u64 image) override;
 	void drawEyeToWindow(const Vec2i & windowSize) override;
 
 	bool createUITarget(const Vec2i & size) override;
@@ -386,10 +387,10 @@ bool VRGraphicsVulkan::endStereo(bool uiActive) {
 	return rendered;
 }
 
-void VRGraphicsVulkan::copyEyeToImage(size_t eye, u64 image) {
+bool VRGraphicsVulkan::copyEyeToImage(size_t eye, u64 image) {
 
 	VulkanRenderer * renderer = getVulkanRenderer();
-	renderer->copyStereoEyeToImage(eye, toImage(image), m_multiviewSwapchain ? uint32_t(eye) : 0u);
+	return renderer->copyStereoEyeToImage(eye, toImage(image), m_multiviewSwapchain ? uint32_t(eye) : 0u);
 
 }
 

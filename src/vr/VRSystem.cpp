@@ -590,6 +590,7 @@ VRSystem::VRSystem()
 	, m_frameActive(false)
 	, m_shouldRender(false)
 	, m_rendered(false)
+	, m_eyeCopyFailed(false)
 {
 	for(XrView & view : m_views) {
 		view = { XR_TYPE_VIEW };
@@ -1291,6 +1292,7 @@ bool VRSystem::beginFrame() {
 
 	m_shouldRender = false;
 	m_rendered = false;
+	m_eyeCopyFailed = false;
 	m_stereoRendered = false;
 	m_stereoViews.clear();
 	m_uiSubmitted = false;
@@ -1549,8 +1551,9 @@ void VRSystem::endFrame() {
 
 	std::vector<const XrCompositionLayerBaseHeader *> layers;
 
+	// An unwritten eye image is released (it was acquired) but must not be shown
 	XrCompositionLayerProjection projection = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
-	if(m_shouldRender && m_rendered) {
+	if(m_shouldRender && m_rendered && !m_eyeCopyFailed) {
 		projection.space = m_stageSpace;
 		projection.viewCount = uint32_t(m_layerViews.size());
 		projection.views = m_layerViews.data();
@@ -1598,6 +1601,7 @@ void VRSystem::endFrame() {
 	m_frameActive = false;
 	m_shouldRender = false;
 	m_rendered = false;
+	m_eyeCopyFailed = false;
 	m_uiSubmitted = false;
 	m_uiPanels.clear();
 
@@ -1643,7 +1647,9 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 			{
 				VRPerfTimer copyTimer(VRPerfImageCopy);
 				for(size_t eye = 0; eye < EyeCount; eye++) {
-					m_graphics->copyEyeToImage(eye, image);
+					if(!m_graphics->copyEyeToImage(eye, image)) {
+						m_eyeCopyFailed = true;
+					}
 				}
 			}
 			if(!m_graphics->defersSwapchainRelease()) {
@@ -1658,7 +1664,9 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 			}
 			{
 				VRPerfTimer copyTimer(VRPerfImageCopy);
-				m_graphics->copyEyeToImage(eye, image);
+				if(!m_graphics->copyEyeToImage(eye, image)) {
+					m_eyeCopyFailed = true;
+				}
 			}
 			if(!m_graphics->defersSwapchainRelease()) {
 				releaseEyeImage(eye);
