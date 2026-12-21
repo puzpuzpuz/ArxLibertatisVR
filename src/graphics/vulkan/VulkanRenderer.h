@@ -421,10 +421,15 @@ private:
 		bool operator==(const ConstantsDescriptorKey & o) const;
 	};
 
+	static constexpr size_t TextureStageCount = 3;
+	static constexpr size_t TextureSlotCount = 4; // texture0-2 and reliefMap
+	static constexpr uint32_t MaterialTextureBinding = 0; // Set 1: texture0-2 and reliefMap (SCENE_SET1)
+	static constexpr uint32_t MaterialSamplerBinding = 4; // Set 1: sampler0-2 (SCENE_SET1)
+
 	//! Set 1: sampled images and samplers bound for a draw, cached persistently across frames
 	struct MaterialDescriptorKey {
-		VkImageView views[4] = {};
-		VkSampler samplers[3] = {};
+		VkImageView views[TextureSlotCount] = {};
+		VkSampler samplers[TextureStageCount] = {};
 		bool operator==(const MaterialDescriptorKey & o) const;
 	};
 

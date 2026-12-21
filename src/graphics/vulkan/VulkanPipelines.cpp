@@ -79,13 +79,8 @@ const uint32_t PSConstantsBinding = PixelStage + ConstantRegister + 0;
 const uint32_t LightConstantsBinding = PixelStage + ConstantRegister + 6;
 const uint32_t TextureBinding = PixelStage + TextureRegister; // Set 0 (post/relief passes)
 const uint32_t SamplerBinding = PixelStage + SamplerRegister; // Set 0 (post/relief passes)
-const uint32_t MaterialTextureBinding = 0; // Set 1: texture0-2 and the relief map (SCENE_SET1)
-const uint32_t MaterialSamplerBinding = 4; // Set 1: sampler0-2 (SCENE_SET1)
 
 const uint32_t BlitConstantsBinding = VertexStage + ConstantRegister + 8;
-
-const size_t TextureStageCount = 3;
-const size_t TextureSlotCount = 4;
 
 struct BlitConstants {
 	float rect[4]; // The part of the source textures covered by the viewport: offset and size
@@ -1278,6 +1273,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 			const uint32_t offsets[3] = { m_stereoVSOffsets[0], m_boundConstantOffsets[1], m_boundConstantOffsets[2] };
 			vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 2, sets,
 			                        uint32_t(std::size(offsets)), offsets);
+			m_boundConstantOffsets[0] = m_stereoVSOffsets[0];
 		}
 	} else {
 		bool bindSet0 = constantsSetChanged || m_boundConstantOffsets[0] != uint32_t(m_vsConstants.offset)

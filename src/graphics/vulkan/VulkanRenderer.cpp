@@ -51,8 +51,6 @@
 
 namespace {
 
-const size_t TextureStageCount = 3;
-
 // A standalone headset only shows the OpenXR layers: the Android surface is never presented to, as a FIFO present to
 // the hidden surface could block the frame loop
 #ifdef __ANDROID__
@@ -2609,11 +2607,12 @@ VkDescriptorSet VulkanRenderer::allocateDescriptorSet(VkDescriptorSetLayout layo
 	while(true) {
 
 		if(frame.descriptorPool == frame.descriptorPools.size()) {
-			const uint32_t sets = 1024;
+			// Set 1 lives in m_materialDescriptorPools; per-frame pools only serve Set 0 UBOs and post-processing passes
+			const uint32_t sets = 128;
 			const VkDescriptorPoolSize sizes[] = {
 				{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 3 * sets },
-				{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4 * sets },
-				{ VK_DESCRIPTOR_TYPE_SAMPLER, 3 * sets },
+				{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, uint32_t(TextureSlotCount) * sets },
+				{ VK_DESCRIPTOR_TYPE_SAMPLER, uint32_t(TextureStageCount) * sets },
 				{ VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, sets },
 			};
 			VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
@@ -2670,8 +2669,8 @@ VkDescriptorSet VulkanRenderer::allocateMaterialDescriptorSet(VkDescriptorPool &
 
 	const uint32_t sets = 512;
 	const VkDescriptorPoolSize sizes[] = {
-		{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4 * sets },
-		{ VK_DESCRIPTOR_TYPE_SAMPLER, 3 * sets },
+		{ VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, uint32_t(TextureSlotCount) * sets },
+		{ VK_DESCRIPTOR_TYPE_SAMPLER, uint32_t(TextureStageCount) * sets },
 	};
 	VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
 	poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -2710,26 +2709,26 @@ VkDescriptorSet VulkanRenderer::getMaterialDescriptorSet(const MaterialDescripto
 		return VK_NULL_HANDLE;
 	}
 
-	VkDescriptorImageInfo images[4];
-	for(size_t i = 0; i < std::size(images); i++) {
+	VkDescriptorImageInfo images[TextureSlotCount];
+	for(size_t i = 0; i < TextureSlotCount; i++) {
 		images[i] = { VK_NULL_HANDLE, key.views[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 	}
-	VkDescriptorImageInfo samplers[3];
-	for(size_t i = 0; i < std::size(samplers); i++) {
+	VkDescriptorImageInfo samplers[TextureStageCount];
+	for(size_t i = 0; i < TextureStageCount; i++) {
 		samplers[i] = { key.samplers[i], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
 	}
 
 	VkWriteDescriptorSet writes[2];
 	writes[0] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 	writes[0].dstSet = set;
-	writes[0].dstBinding = 0;
-	writes[0].descriptorCount = uint32_t(std::size(images));
+	writes[0].dstBinding = MaterialTextureBinding;
+	writes[0].descriptorCount = uint32_t(TextureSlotCount);
 	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 	writes[0].pImageInfo = images;
 	writes[1] = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
 	writes[1].dstSet = set;
-	writes[1].dstBinding = 4;
-	writes[1].descriptorCount = uint32_t(std::size(samplers));
+	writes[1].dstBinding = MaterialSamplerBinding;
+	writes[1].descriptorCount = uint32_t(TextureStageCount);
 	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
 	writes[1].pImageInfo = samplers;
 	vkUpdateDescriptorSets(m_device, uint32_t(std::size(writes)), writes, 0, nullptr);
@@ -2771,6 +2770,7 @@ void VulkanRenderer::invalidateMaterialDescriptors(VkImageView view) {
 	std::vector<MaterialDescriptorKey> keys = std::move(it->second);
 	m_materialDescriptorsByView.erase(it);
 
+	VkImageView whiteView = m_whiteTexture ? m_whiteTexture->view() : VK_NULL_HANDLE;
 	std::vector<MaterialDescriptorEntry> evicted;
 	evicted.reserve(keys.size());
 	for(const MaterialDescriptorKey & key : keys) {
@@ -2781,6 +2781,37 @@ void VulkanRenderer::invalidateMaterialDescriptors(VkImageView view) {
 			}
 			evicted.push_back(descIt->second);
 			m_materialDescriptors.erase(descIt);
+
+			for(size_t i = 0; i < std::size(key.views); i++) {
+				VkImageView other = key.views[i];
+				if(!other || other == view || other == whiteView) {
+					continue;
+				}
+				bool duplicate = false;
+				for(size_t j = 0; j < i; j++) {
+					if(key.views[j] == other) {
+						duplicate = true;
+						break;
+					}
+				}
+				if(duplicate) {
+					continue;
+				}
+				auto otherIt = m_materialDescriptorsByView.find(other);
+				if(otherIt != m_materialDescriptorsByView.end()) {
+					std::vector<MaterialDescriptorKey> & bucket = otherIt->second;
+					for(size_t k = 0; k < bucket.size(); k++) {
+						if(bucket[k] == key) {
+							bucket[k] = bucket.back();
+							bucket.pop_back();
+							break;
+						}
+					}
+					if(bucket.empty()) {
+						m_materialDescriptorsByView.erase(otherIt);
+					}
+				}
+			}
 		}
 	}
 
@@ -2858,8 +2889,11 @@ void VulkanRenderer::drawViews(const DrawFunction & draw) {
 		};
 		vkCmdSetViewport(commands, 0, 1, &viewport);
 		uint32_t offsets[3] = { m_stereoVSOffsets[eye], m_boundConstantOffsets[1], m_boundConstantOffsets[2] };
-		vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1,
-		                        &m_boundConstantsSet, uint32_t(std::size(offsets)), offsets);
+		if(m_boundConstantOffsets[0] != offsets[0]) {
+			vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1,
+			                        &m_boundConstantsSet, uint32_t(std::size(offsets)), offsets);
+			m_boundConstantOffsets[0] = offsets[0];
+		}
 		draw();
 	}
 
@@ -3004,10 +3038,12 @@ bool VulkanRenderer::bindFrameCopy(VertexType type, const void * vertices, size_
 				copy.cleanFrames++;
 			}
 		}
-		if(copy.cleanFrames >= PersistentPromoteFrames
-		   && promotePersistentVertexBuffer(type, vertices, count, copy)) {
-			bindVertexBuffer(copy.persistentBuffer, 0);
-			return true;
+		if(copy.cleanFrames >= PersistentPromoteFrames) {
+			if(promotePersistentVertexBuffer(type, vertices, count, copy)) {
+				bindVertexBuffer(copy.persistentBuffer, 0);
+				return true;
+			}
+			copy.cleanFrames = 0;
 		}
 
 		size_t stride = vertexStride(type);
