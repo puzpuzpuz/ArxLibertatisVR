@@ -2804,7 +2804,7 @@ void VulkanRenderer::copyToRuntimeImage(ImageTarget & source, const Rect & area,
 
 }
 
-void VulkanRenderer::copyStereoEyeToImage(size_t eye, VkImage image) {
+void VulkanRenderer::copyStereoEyeToImage(size_t eye, VkImage image, uint32_t targetLayer) {
 
 	if(!m_stereoOutput.image || m_stereoSize.x <= 0 || m_stereoSize.y <= 0 || eye >= 2) {
 		return;
@@ -2812,11 +2812,11 @@ void VulkanRenderer::copyStereoEyeToImage(size_t eye, VkImage image) {
 
 	if(m_stereoOutput.layers > 1) {
 		drawToRuntimeImage(m_stereoOutput, m_stereoOutput.layerViews[eye], m_stereoSize,
-		                   Rect(m_stereoSize.x, m_stereoSize.y), image, uint32_t(eye), false);
+		                   Rect(m_stereoSize.x, m_stereoSize.y), image, targetLayer, false);
 	} else {
 		s32 width = m_stereoSize.x / 2;
 		drawToRuntimeImage(m_stereoOutput, m_stereoOutput.view, m_stereoSize,
-		                   Rect(s32(eye) * width, 0, s32(eye + 1) * width, m_stereoSize.y), image, 0, false);
+		                   Rect(s32(eye) * width, 0, s32(eye + 1) * width, m_stereoSize.y), image, targetLayer, false);
 	}
 
 }

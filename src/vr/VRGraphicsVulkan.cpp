@@ -56,8 +56,8 @@ uint32_t toVulkanVersion(XrVersion version) {
 
 /*!
  * OpenXR with the Vulkan renderer (XR_KHR_vulkan_enable2): the runtime creates the Vulkan instance and device of the
- * renderer, which draws the eyes side by side into its scene targets with all effects, like the Direct3D 11 backend.
- * The result is copied into the eye images.
+ * renderer, which renders stereo eyes via VK_KHR_multiview into 2-layer array targets (falling back to side-by-side
+ * stereo if multiview is unavailable) with all effects, then blits the result into the OpenXR eye swapchain image(s).
  */
 class VRGraphicsVulkan final : public VRGraphics, public vulkan::ExternalDevice {
 
@@ -74,6 +74,7 @@ public:
 	bool defersSwapchainRelease() const override { return true; }
 	void submitFrame() override;
 	bool usesMultiviewSwapchain() const override;
+	void setMultiviewSwapchain(bool enabled) override { m_multiviewSwapchain = enabled; }
 	//! The images are drawn into through a view with the renderer's (non-sRGB) format, see drawToRuntimeImage()
 	XrSwapchainUsageFlags getExtraSwapchainUsage() const override { return XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT; }
 	//! Eye swapchains are drawn into via a graphics pass (never vkCmdCopyImage), omitting TRANSFER_DST_BIT
@@ -132,6 +133,7 @@ private:
 	XrGraphicsBindingVulkan2KHR m_binding = { XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR };
 
 	Vec2i m_eyeSize = Vec2i(0);
+	bool m_multiviewSwapchain = false;
 
 };
 
@@ -387,7 +389,7 @@ bool VRGraphicsVulkan::endStereo(bool uiActive) {
 void VRGraphicsVulkan::copyEyeToImage(size_t eye, u64 image) {
 
 	VulkanRenderer * renderer = getVulkanRenderer();
-	renderer->copyStereoEyeToImage(eye, toImage(image));
+	renderer->copyStereoEyeToImage(eye, toImage(image), m_multiviewSwapchain ? uint32_t(eye) : 0u);
 
 }
 

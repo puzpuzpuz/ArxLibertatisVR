@@ -997,11 +997,8 @@ bool VRSystem::createSwapchains() {
 	}
 
 	m_multiviewSwapchain = m_graphics->usesMultiviewSwapchain();
-	size_t swapchainCount = m_multiviewSwapchain ? 1 : EyeCount;
 
-	for(size_t i = 0; i < swapchainCount; i++) {
-
-		EyeSwapchain & swapchain = m_swapchains[i];
+	auto makeInfo = [&](uint32_t arraySize) {
 		XrSwapchainCreateInfo info = { XR_TYPE_SWAPCHAIN_CREATE_INFO };
 		info.usageFlags = m_graphics->getEyeSwapchainUsage();
 		info.format = m_colorFormat;
@@ -1009,8 +1006,32 @@ bool VRSystem::createSwapchains() {
 		info.width = uint32_t(m_eyeSize.x);
 		info.height = uint32_t(m_eyeSize.y);
 		info.faceCount = 1;
-		info.arraySize = m_multiviewSwapchain ? uint32_t(EyeCount) : 1;
+		info.arraySize = arraySize;
 		info.mipCount = 1;
+		return info;
+	};
+
+	if(m_multiviewSwapchain) {
+		XrSwapchainCreateInfo info = makeInfo(uint32_t(EyeCount));
+		XrResult result = xrCreateSwapchain(m_session, &info, &m_swapchains[0].handle);
+		if(XR_SUCCEEDED(result)) {
+			if(!m_graphics->enumerateImages(m_swapchains[0].handle, m_swapchains[0].images)) {
+				return false;
+			}
+			m_graphics->setMultiviewSwapchain(true);
+			return true;
+		}
+		m_swapchains[0].handle = XR_NULL_HANDLE;
+		LogWarning << "OpenXR: 2-layer eye swapchain failed (" << resultString(m_instance, result)
+		           << "), falling back to per-eye swapchains";
+		m_multiviewSwapchain = false;
+	}
+
+	m_graphics->setMultiviewSwapchain(false);
+	for(size_t i = 0; i < EyeCount; i++) {
+
+		EyeSwapchain & swapchain = m_swapchains[i];
+		XrSwapchainCreateInfo info = makeInfo(1);
 		if(!check(xrCreateSwapchain(m_session, &info, &swapchain.handle), "xrCreateSwapchain")) {
 			swapchain.handle = XR_NULL_HANDLE;
 			return false;
@@ -1043,6 +1064,9 @@ void VRSystem::destroySwapchains() {
 		swapchain = EyeSwapchain();
 	}
 	m_multiviewSwapchain = false;
+	if(m_graphics) {
+		m_graphics->setMultiviewSwapchain(false);
+	}
 
 }
 
@@ -1450,6 +1474,7 @@ void VRSystem::releaseSwapchainImage(EyeSwapchain & swapchain) {
 }
 
 u64 VRSystem::acquireEyeImage(size_t eye) {
+	arx_assert(!m_multiviewSwapchain || eye == 0);
 	return acquireSwapchainImage(m_swapchains[m_multiviewSwapchain ? 0 : eye]);
 }
 

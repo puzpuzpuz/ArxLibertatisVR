@@ -243,19 +243,19 @@ public:
 	bool supportsMultiview() const { return m_multiview; }
 
 	/*!
-	 * Replicate every draw call of the 3D scene into the views of a stereo target, like the Direct3D 11 backend.
-	 * The scene is rendered with the eyes side by side, it stays bound after \ref endScene() for the overlays drawn
-	 * in the world (pointer, hand menus) until \ref finishStereoScene().
+	 * Render the 3D scene into the views of a stereo target, using VK_KHR_multiview (2-layer array targets) when
+	 * supported or replicating draw calls side by side otherwise. The scene stays bound after \ref endScene() for the
+	 * overlays drawn in the world (pointer, hand menus) until \ref finishStereoScene().
 	 *
 	 * \param views The views to draw into, or an empty list to disable
-	 * \param size  The size of the stereo output with both eyes side by side
+	 * \param size  Single-eye size when multiview is supported, or combined side-by-side size otherwise
 	 */
 	void setStereoViews(std::vector<StereoView> views, const Vec2i & size);
 
 	//! Apply the effects to the stereo scene and draw it into the stereo output, false if no scene was rendered
 	bool finishStereoScene();
 	//! Copy one eye of the stereo output into an image of the VR runtime (in the color attachment layout)
-	void copyStereoEyeToImage(size_t eye, VkImage image);
+	void copyStereoEyeToImage(size_t eye, VkImage image, uint32_t targetLayer = 0);
 
 	/*!
 	 * The interface layer: everything except the 3D scene is rendered into this target of the window size instead
@@ -513,7 +513,7 @@ private:
 	//! A full-screen pass from one image into another, for each region
 	void postPass(ImageTarget & target, VkFormat format, const Vec2i & targetSize, ImageTarget & source,
 	              VkShaderModule shader, const char * entry, const PostLayout & layout,
-	              const std::vector<PostRegion> & regions, size_t constantsSize, bool additive,
+	              const PostRegion * regions, size_t regionCount, size_t constantsSize, bool additive,
 	              VkImageView targetView = VK_NULL_HANDLE, VkImageView sourceView = VK_NULL_HANDLE);
 	//! The views of the scene target: both eyes of the stereo scene, or the whole target
 	std::vector<Vec4f> sceneRegions() const;
