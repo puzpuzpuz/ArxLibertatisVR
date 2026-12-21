@@ -73,8 +73,13 @@ public:
 	bool isVulkan() const override { return true; }
 	bool defersSwapchainRelease() const override { return true; }
 	void submitFrame() override;
-	//! The images are drawn into through a view with the renderer's (non-sRGB) format, see copyToRuntimeImage()
+	bool usesMultiviewSwapchain() const override;
+	//! The images are drawn into through a view with the renderer's (non-sRGB) format, see drawToRuntimeImage()
 	XrSwapchainUsageFlags getExtraSwapchainUsage() const override { return XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT; }
+	//! Eye swapchains are drawn into via a graphics pass (never vkCmdCopyImage), omitting TRANSFER_DST_BIT
+	XrSwapchainUsageFlags getEyeSwapchainUsage() const override {
+		return XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | getExtraSwapchainUsage();
+	}
 
 	bool checkRequirements(XrInstance instance, XrSystemId system) override;
 	const void * getSessionBinding(XrInstance instance, XrSystemId system) override;
@@ -336,12 +341,21 @@ void VRGraphicsVulkan::releaseSwapchainImages(const std::vector<u64> & images) {
 
 }
 
+bool VRGraphicsVulkan::usesMultiviewSwapchain() const {
+	VulkanRenderer * renderer = getVulkanRenderer();
+	return renderer && renderer->supportsMultiview();
+}
+
 bool VRGraphicsVulkan::createStereoTarget(const Vec2i & eyeSize) {
 
 	// The renderer creates its stereo scene targets when the scene is drawn
 	m_eyeSize = eyeSize;
 
-	LogInfo << "VR stereo render target: " << (m_eyeSize.x * 2) << 'x' << m_eyeSize.y << ", Vulkan";
+	if(usesMultiviewSwapchain()) {
+		LogInfo << "VR stereo render target: " << m_eyeSize.x << 'x' << m_eyeSize.y << "x2 (multiview), Vulkan";
+	} else {
+		LogInfo << "VR stereo render target: " << (m_eyeSize.x * 2) << 'x' << m_eyeSize.y << ", Vulkan";
+	}
 
 	return true;
 }
@@ -353,7 +367,8 @@ bool VRGraphicsVulkan::beginStereo(const std::vector<StereoView> & views) {
 		return false;
 	}
 
-	renderer->setStereoViews(views, Vec2i(m_eyeSize.x * 2, m_eyeSize.y));
+	Vec2i size = renderer->supportsMultiview() ? m_eyeSize : Vec2i(m_eyeSize.x * 2, m_eyeSize.y);
+	renderer->setStereoViews(views, size);
 
 	return true;
 }
@@ -386,8 +401,9 @@ void VRGraphicsVulkan::drawEyeToWindow(const Vec2i & windowSize) {
 	}
 	Vec2f offset = (Vec2f(m_eyeSize) - crop) * 0.5f;
 
-	// The left half of the output
-	Vec2f size(float(m_eyeSize.x * 2), float(m_eyeSize.y));
+	// With multiview, drawOverlay() samples eye 0's 2D view ([0, 1]); otherwise the left half of the side-by-side output
+	Vec2f size = usesMultiviewSwapchain() ? Vec2f(float(m_eyeSize.x), float(m_eyeSize.y))
+	                                      : Vec2f(float(m_eyeSize.x * 2), float(m_eyeSize.y));
 	Vec2f uvMin = offset / size;
 	Vec2f uvMax = (offset + crop) / size;
 	const VulkanRenderer::OverlayVertex quad[4] = {

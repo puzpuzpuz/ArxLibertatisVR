@@ -61,8 +61,14 @@ public:
 	[[nodiscard]] virtual bool defersSwapchainRelease() const { return false; }
 	//! Submit recorded commands before releasing deferred swapchain images in VRSystem::endFrame()
 	virtual void submitFrame() { }
+	//! Whether both eyes share a single 2-layer OpenXR swapchain rendered via multiview
+	[[nodiscard]] virtual bool usesMultiviewSwapchain() const { return false; }
 	//! Usage flags needed for the swapchain images in addition to color attachment and transfer destination
 	[[nodiscard]] virtual XrSwapchainUsageFlags getExtraSwapchainUsage() const { return 0; }
+	//! Usage flags for eye swapchains (Vulkan omits TRANSFER_DST_BIT for UBWC and subsampled foveation compatibility)
+	[[nodiscard]] virtual XrSwapchainUsageFlags getEyeSwapchainUsage() const {
+		return XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | getExtraSwapchainUsage();
+	}
 	
 	//! Check the requirements of the runtime once the instance exists, before the renderer is created
 	virtual bool checkRequirements(XrInstance instance, XrSystemId system) = 0;

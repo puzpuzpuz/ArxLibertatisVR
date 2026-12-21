@@ -338,6 +338,7 @@ private:
 	int m_sessionFailures = 0; //!< Failed attempts to create a session with the current instance
 
 	std::array<EyeSwapchain, EyeCount> m_swapchains;
+	bool m_multiviewSwapchain = false; //!< Single 2-layer OpenXR eye swapchain in m_swapchains[0]
 	std::array<XrView, EyeCount> m_views;
 	std::array<XrCompositionLayerProjectionView, EyeCount> m_layerViews;
 	Vec2i m_eyeSize;
