@@ -1431,8 +1431,10 @@ if(USE_VULKAN AND ARX_HAVE_SDL2)
 		endif()
 		spirv_shader(psMain Scene.hlsl psMain ps_6_0 SCENE_SET1=1 ${spirv_relief_defines})
 		spirv_shader(psWorldRelief Scene.hlsl psMain ps_6_0 SCENE_SET1=1 WORLD_RELIEF_SHADER=1 ${spirv_relief_defines})
-		foreach(entry IN ITEMS psBlit psBlitArray psBloomPrefilter psBloomDownsample psBloomUpsample
-		                       psBloomComposite psColorGrading psColorGradingArray psColorGradingSubpass psNormalMap)
+		foreach(entry IN ITEMS psBlit psBlitArray psBlitBloomArray psBloomPrefilter psBloomPrefilterArray
+		                       psBloomDownsample psBloomDownsampleArray psBloomUpsample psBloomUpsampleArray
+		                       psBloomComposite psColorGrading psColorGradingArray psColorGradingBloomArray
+		                       psColorGradingSubpass psNormalMap)
 			spirv_shader(${entry} Scene.hlsl ${entry} ps_6_0)
 		endforeach()
 		spirv_shader(psSimple Scene.hlsl psMain ps_6_0 SCENE_SET1=1 SIMPLE_SHADER=1 NO_ALPHA_TEST=1)

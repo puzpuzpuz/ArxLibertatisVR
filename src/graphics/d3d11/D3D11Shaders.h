@@ -110,6 +110,7 @@ SamplerState sampler2 : register(s2);
 #endif
 #ifdef __spirv__
 Texture2DArray texture0Array : register(t0);
+Texture2DArray texture1Array : register(t1);
 [[vk::input_attachment_index(0)]]
 SubpassInput<float4> subpassColor : register(t0);
 #endif
@@ -1430,6 +1431,72 @@ half4_t psBloomComposite(BlitOutput input) : SV_Target {
 	return half4_t(limit * (half_t(1) - exp(-bloom / limit)), half_t(1));
 }
 
+#ifdef __spirv__
+half3_t bloomSampleArray(float2 uv, uint viewIndex) {
+	return half3_t(texture0Array.Sample(sampler0, float3(clamp(uv, bloomClamp.xy, bloomClamp.zw),
+	                                                     float(viewIndex))).rgb);
+}
+
+// Mobile multiview bloom: alpha channel of the scene marks pixels excluded from bloom (held book/note = 1)
+half3_t bloomSampleSceneAlphaArray(float2 uv, uint viewIndex) {
+	half4_t s = half4_t(texture0Array.Sample(sampler0, float3(clamp(uv, bloomClamp.xy, bloomClamp.zw),
+	                                                          float(viewIndex))));
+	return s.rgb * (half_t(1) - saturate(s.a * half_t(4)));
+}
+
+half4_t psBloomPrefilterArray(BlitMultiviewOutput input) : SV_Target {
+	float2 t = bloomSource.xy;
+	half3_t a = bloomThreshold(bloomSampleSceneAlphaArray(input.uv + t * float2(-1, -1), input.viewIndex));
+	half3_t b = bloomThreshold(bloomSampleSceneAlphaArray(input.uv + t * float2(1, -1), input.viewIndex));
+	half3_t c = bloomThreshold(bloomSampleSceneAlphaArray(input.uv + t * float2(-1, 1), input.viewIndex));
+	half3_t d = bloomThreshold(bloomSampleSceneAlphaArray(input.uv + t * float2(1, 1), input.viewIndex));
+	half_t wa = bloomKarisWeight(a), wb = bloomKarisWeight(b), wc = bloomKarisWeight(c), wd = bloomKarisWeight(d);
+	return half4_t((a * wa + b * wb + c * wc + d * wd) / (wa + wb + wc + wd), half_t(1));
+}
+
+half4_t psBloomDownsampleArray(BlitMultiviewOutput input) : SV_Target {
+	float2 t = bloomSource.xy;
+	half3_t sum = bloomSampleArray(input.uv + t * float2(-1, -1), input.viewIndex)
+	            + bloomSampleArray(input.uv + t * float2(1, -1), input.viewIndex)
+	            + bloomSampleArray(input.uv + t * float2(-1, 1), input.viewIndex)
+	            + bloomSampleArray(input.uv + t * float2(1, 1), input.viewIndex);
+	return half4_t(sum * half_t(0.25), half_t(1));
+}
+
+half4_t psBloomUpsampleArray(BlitMultiviewOutput input) : SV_Target {
+	float2 t = bloomSource.xy;
+	half3_t sum = bloomSampleArray(input.uv, input.viewIndex) * half_t(4);
+	sum += (bloomSampleArray(input.uv + t * float2(-1, 0), input.viewIndex)
+	        + bloomSampleArray(input.uv + t * float2(1, 0), input.viewIndex)
+	        + bloomSampleArray(input.uv + t * float2(0, -1), input.viewIndex)
+	        + bloomSampleArray(input.uv + t * float2(0, 1), input.viewIndex)) * half_t(2);
+	sum += bloomSampleArray(input.uv + t * float2(-1, -1), input.viewIndex)
+	       + bloomSampleArray(input.uv + t * float2(1, -1), input.viewIndex)
+	       + bloomSampleArray(input.uv + t * float2(-1, 1), input.viewIndex)
+	       + bloomSampleArray(input.uv + t * float2(1, 1), input.viewIndex);
+	return half4_t(sum / half_t(16), half_t(1));
+}
+
+// 4-tap bilinear tent filter on quarter-res bloom level 0 fused into the final multiview compose pass
+half3_t sampleFusedBloomArray(float2 uv, uint viewIndex) {
+	float2 t = bloomSource.xy * 0.5;
+	float layer = float(viewIndex);
+	half3_t b = half3_t(texture1Array.Sample(sampler0, float3(clamp(uv + float2(-t.x, -t.y), bloomClamp.xy, bloomClamp.zw), layer)).rgb)
+	          + half3_t(texture1Array.Sample(sampler0, float3(clamp(uv + float2( t.x, -t.y), bloomClamp.xy, bloomClamp.zw), layer)).rgb)
+	          + half3_t(texture1Array.Sample(sampler0, float3(clamp(uv + float2(-t.x,  t.y), bloomClamp.xy, bloomClamp.zw), layer)).rgb)
+	          + half3_t(texture1Array.Sample(sampler0, float3(clamp(uv + float2( t.x,  t.y), bloomClamp.xy, bloomClamp.zw), layer)).rgb);
+	const half_t limit = half_t(0.5);
+	half3_t bloom = b * (half_t(0.25) * half_t(bloomParams.z));
+	return limit * (half_t(1) - exp(-bloom / limit));
+}
+
+half4_t psBlitBloomArray(BlitMultiviewOutput input) : SV_Target {
+	half3_t color = half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb);
+	color = saturate(color + sampleFusedBloomArray(input.uv, input.viewIndex));
+	return half4_t(color, half_t(1));
+}
+#endif
+
 /*
  * Color grading, applied while copying the scene to the window.
  */
@@ -1475,6 +1542,12 @@ half4_t psColorGrading(BlitOutput input) : SV_Target {
 half4_t psColorGradingArray(BlitMultiviewOutput input) : SV_Target {
 	return applyColorGrading(half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb),
 	                         input.uv);
+}
+
+half4_t psColorGradingBloomArray(BlitMultiviewOutput input) : SV_Target {
+	half3_t color = half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb);
+	color = saturate(color + sampleFusedBloomArray(input.uv, input.viewIndex));
+	return applyColorGrading(color, input.uv);
 }
 
 half4_t psColorGradingSubpass(BlitOutput input) : SV_Target {

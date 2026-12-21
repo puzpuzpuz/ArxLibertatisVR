@@ -176,6 +176,7 @@ struct PipelineState {
 	bool multiview = false; //!< Stereo multiview render pass (viewMask = 0b11)
 	uint8_t stereoPassMode = 0; //!< 0 = dynamic rendering, 1..3 = VkRenderPass2 StereoPassMode
 	bool foveated = false; //!< Stereo VkRenderPass2 has an FDM attachment
+	bool preserveAlpha = false; //!< Mask out alpha writes so scene alpha acts as a bloom exclusion mask
 
 	uint64_t key() const {
 		return uint64_t(vertexType) | (uint64_t(topology) << 2) | (uint64_t(blendSrc) << 5)
@@ -184,7 +185,8 @@ struct PipelineState {
 		       | (uint64_t(depthBias) << 18) | (uint64_t(wireframe) << 19) | (uint64_t(samples) << 20)
 		       | (uint64_t(premultipliedAlpha) << 27) | (uint64_t(stencilMark) << 28)
 		       | (uint64_t(shaderVariant) << 29) | (uint64_t(multiview) << 31)
-		       | (uint64_t(stereoPassMode) << 32) | (uint64_t(foveated) << 34);
+		       | (uint64_t(stereoPassMode) << 32) | (uint64_t(foveated) << 34)
+		       | (uint64_t(preserveAlpha) << 35);
 	}
 
 	static PipelineState fromKey(uint64_t key) {
@@ -207,6 +209,7 @@ struct PipelineState {
 		state.multiview = ((key >> 31) & 1) != 0;
 		state.stereoPassMode = uint8_t((key >> 32) & 3);
 		state.foveated = ((key >> 34) & 1) != 0;
+		state.preserveAlpha = ((key >> 35) & 1) != 0;
 		return state;
 	}
 
@@ -716,7 +719,7 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	blend.dstAlphaBlendFactor = arxToVkAlphaBlendFactor[state.blendDst];
 	blend.alphaBlendOp = VK_BLEND_OP_ADD;
 	blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
-	                       | VK_COLOR_COMPONENT_A_BIT;
+	                       | (state.preserveAlpha ? 0 : VK_COLOR_COMPONENT_A_BIT);
 	if(state.premultipliedAlpha) {
 		/*
 		 * Produce a premultiplied alpha image that can be composited over another one, like the other backends:
@@ -970,6 +973,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 
 	state.premultipliedAlpha = m_premultipliedAlpha && !m_inScene;
 	state.stencilMark = stencilMark;
+	state.preserveAlpha = m_inScene && m_sceneMobileBloom && !m_sceneEffectsExcluded;
 	state.multiview = multiview;
 	if(m_inScene && m_activeStereoRenderPass != VK_NULL_HANDLE) {
 		state.stereoPassMode = uint8_t(m_scenePassMode);

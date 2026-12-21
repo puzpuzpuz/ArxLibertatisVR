@@ -1252,9 +1252,18 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 		resolvedUsage |= VK_IMAGE_USAGE_SAMPLED_BIT;
 	}
 
-	// Only bloom samples the scene stencil (see setSceneEffectsExcluded); otherwise keep depth/stencil transient
+#ifdef __ANDROID__
+	// On Android, keep m_sceneDepth transient (avoiding ~47 MB MSAA D24S8 GMEM->DRAM store), mask the held book/note
+	// via the scene alpha channel, and run a 4-level quarter-res multiview bloom chain fused into final compose
+	bool mobileBloom = m_bloom && multiview && supportsRenderPass2() && m_blitMultiviewVertexShader
+	                   && m_bloomPrefilterArrayShader && m_bloomDownsampleArrayShader && m_bloomUpsampleArrayShader;
+#else
+	bool mobileBloom = false;
+#endif
+
+	// Only desktop bloom samples the scene stencil (see setSceneEffectsExcluded); otherwise keep depth/stencil transient
 	bool sampledStencil = false;
-	if(m_bloom && (passMode == StereoPassOffscreen || passMode == StereoPassDynamic)) {
+	if(m_bloom && !mobileBloom && (passMode == StereoPassOffscreen || passMode == StereoPassDynamic)) {
 		VkFormatProperties depthProperties;
 		vkGetPhysicalDeviceFormatProperties(m_physicalDevice, m_depthFormat, &depthProperties);
 		sampledStencil = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
@@ -1298,17 +1307,23 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 			}
 		}
 	}
-	if(m_bloom && (passMode == StereoPassOffscreen || passMode == StereoPassDynamic) && !hasSceneStencilView()) {
+	if(m_bloom && !mobileBloom && (passMode == StereoPassOffscreen || passMode == StereoPassDynamic)
+	   && !hasSceneStencilView()) {
 		LogWarning << "Vulkan scene stencil cannot be sampled: the held book gets the effects";
 	}
 
-	// Bloom chain from half the scene size down (single-eye 2D chain when multiview, run sequentially per eye)
+	// Bloom chain: 4 quarter-res multiview levels on Android, or 6 half-res 2D levels on desktop
+	size_t bloomLevels = 0;
 	if(m_bloom) {
-		for(size_t i = 0; i < BloomLevels; i++) {
-			m_bloomSizes[i] = Vec2i(std::max<s32>(size.x >> (i + 1), 1), std::max<s32>(size.y >> (i + 1), 1));
+		bloomLevels = mobileBloom ? MobileBloomLevels : BloomLevels;
+		uint32_t bloomLayers = mobileBloom ? 2 : 1;
+		uint32_t baseShift = mobileBloom ? 2 : 1;
+		for(size_t i = 0; i < bloomLevels; i++) {
+			m_bloomSizes[i] = Vec2i(std::max<s32>(size.x >> (i + baseShift), 1),
+			                        std::max<s32>(size.y >> (i + baseShift), 1));
 			if(!createImageTarget(m_bloomTargets[i], m_bloomFormat,
 			                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-			                      VK_IMAGE_ASPECT_COLOR_BIT, m_bloomSizes[i], VK_SAMPLE_COUNT_1_BIT)) {
+			                      VK_IMAGE_ASPECT_COLOR_BIT, m_bloomSizes[i], VK_SAMPLE_COUNT_1_BIT, bloomLayers)) {
 				LogError << "Failed to create " << m_bloomSizes[i].x << "x" << m_bloomSizes[i].y
 				         << " Vulkan bloom target";
 				releaseSceneTargets();
@@ -1322,6 +1337,8 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 	m_sceneMultiview = multiview;
 	m_scenePassMode = passMode;
 	m_sceneSubsampled = subsampled;
+	m_sceneMobileBloom = mobileBloom;
+	m_sceneBloomLevels = bloomLevels;
 
 	if(multiview) {
 		const char * modeName = "offscreen";
@@ -1333,7 +1350,8 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 			modeName = "dynamic";
 		}
 		LogInfo << "Vulkan stereo scene: " << size.x << 'x' << size.y << "x2, " << int(samples) << "x MSAA, "
-		        << modeName << (subsampled ? ", foveated (FDM)" : "");
+		        << modeName << (subsampled ? ", foveated (FDM)" : "")
+		        << (mobileBloom ? ", mobile bloom (4x quarter-res)" : "");
 	}
 
 	return true;
@@ -1373,6 +1391,8 @@ void VulkanRenderer::releaseSceneTargets() {
 	m_sceneMultiview = false;
 	m_scenePassMode = StereoPassDynamic;
 	m_sceneSubsampled = false;
+	m_sceneMobileBloom = false;
+	m_sceneBloomLevels = 0;
 
 }
 
@@ -1862,6 +1882,10 @@ void VulkanRenderer::beginRendering() {
 			if(pending.color) {
 				clearValues[0].color = pending.colorValue;
 			}
+			if(m_sceneMobileBloom) {
+				// Alpha = 0 marks normal scene pixels eligible for bloom; held book/note writes alpha = 1
+				clearValues[0].color.float32[3] = 0.f;
+			}
 			clearValues[1].depthStencil = { pending.depth ? pending.depthValue : 1.f,
 			                                pending.stencil ? pending.stencilValue : 0u };
 
@@ -1962,6 +1986,12 @@ void VulkanRenderer::beginRendering() {
 	if(pending.color) {
 		color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		color.clearValue.color = pending.colorValue;
+		if(m_inScene && m_sceneMobileBloom) {
+			color.clearValue.color.float32[3] = 0.f;
+		}
+	} else if(m_inScene && m_sceneMobileBloom) {
+		color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+		color.clearValue.color = { { 0.f, 0.f, 0.f, 0.f } };
 	} else if(colorTransient || colorOldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
 		color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	} else {
@@ -2277,7 +2307,8 @@ void VulkanRenderer::Clear(BufferFlags bufferFlags, Color clearColor, float clea
 		VkClearAttachment & attachment = attachments[count++];
 		attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		attachment.colorAttachment = 0;
-		attachment.clearValue.color = { { color.r, color.g, color.b, color.a } };
+		attachment.clearValue.color = { { color.r, color.g, color.b,
+		                                  (m_inScene && m_sceneMobileBloom) ? 0.f : color.a } };
 	}
 	if(bufferFlags & DepthBuffer) {
 		VkClearAttachment & attachment = attachments[count++];

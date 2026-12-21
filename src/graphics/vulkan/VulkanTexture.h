@@ -81,6 +81,7 @@ public:
 private:
 
 	void releaseImage();
+	bool loadCompressedRelief(const res::path & filename);
 
 	VulkanRenderer * m_renderer;
 
