@@ -282,7 +282,7 @@ public:
 	};
 
 	enum OverlaySource {
-		StereoOutput, //!< Both eyes side by side, see finishStereoScene()
+		StereoOutput, //!< 2-layer stereo output with multiview, or both eyes side by side, see finishStereoScene()
 		OutputTarget  //!< The interface layer, see createOutputTarget()
 	};
 
@@ -688,7 +688,7 @@ private:
 
 	// VR
 	std::vector<StereoView> m_stereoViews;
-	Vec2i m_stereoSize; //!< Both eyes side by side
+	Vec2i m_stereoSize; //!< Single-eye size with multiview, or both eyes side by side
 	Vec2i m_stereoEyeSize; //!< One eye in the scene target, with the render scale
 	ImageTarget m_stereoOutput;
 	uint32_t m_stereoVSOffsets[2]; //!< The VS constants of each eye, see drawViews()

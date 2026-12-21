@@ -478,7 +478,7 @@ private:
 	bool m_frameActive;
 	bool m_shouldRender;
 	bool m_rendered;
-	bool m_eyeCopyFailed; //!< An acquired eye image was not written this frame: no projection layer, see endFrame()
+	bool m_eyeCopyFailed; //!< An eye image was not acquired or written this frame: no projection layer, see endFrame()
 
 	std::string m_runtimeName;
 	std::string m_systemName;

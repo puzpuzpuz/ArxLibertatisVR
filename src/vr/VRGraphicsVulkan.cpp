@@ -354,7 +354,8 @@ bool VRGraphicsVulkan::createStereoTarget(const Vec2i & eyeSize) {
 	// The renderer creates its stereo scene targets when the scene is drawn
 	m_eyeSize = eyeSize;
 
-	if(usesMultiviewSwapchain()) {
+	VulkanRenderer * renderer = getVulkanRenderer();
+	if(renderer && renderer->supportsMultiview()) {
 		LogInfo << "VR stereo render target: " << m_eyeSize.x << 'x' << m_eyeSize.y << "x2 (multiview), Vulkan";
 	} else {
 		LogInfo << "VR stereo render target: " << (m_eyeSize.x * 2) << 'x' << m_eyeSize.y << ", Vulkan";
@@ -396,6 +397,11 @@ bool VRGraphicsVulkan::copyEyeToImage(size_t eye, u64 image) {
 
 void VRGraphicsVulkan::drawEyeToWindow(const Vec2i & windowSize) {
 
+	VulkanRenderer * renderer = getVulkanRenderer();
+	if(!renderer) {
+		return;
+	}
+
 	Vec2f crop(m_eyeSize);
 	if(m_eyeSize.x * windowSize.y > windowSize.x * m_eyeSize.y) {
 		crop.x = float(m_eyeSize.y) * float(windowSize.x) / float(windowSize.y);
@@ -405,8 +411,8 @@ void VRGraphicsVulkan::drawEyeToWindow(const Vec2i & windowSize) {
 	Vec2f offset = (Vec2f(m_eyeSize) - crop) * 0.5f;
 
 	// With multiview, drawOverlay() samples eye 0's 2D view ([0, 1]); otherwise the left half of the side-by-side output
-	Vec2f size = usesMultiviewSwapchain() ? Vec2f(float(m_eyeSize.x), float(m_eyeSize.y))
-	                                      : Vec2f(float(m_eyeSize.x * 2), float(m_eyeSize.y));
+	Vec2f size = renderer->supportsMultiview() ? Vec2f(float(m_eyeSize.x), float(m_eyeSize.y))
+	                                           : Vec2f(float(m_eyeSize.x * 2), float(m_eyeSize.y));
 	Vec2f uvMin = offset / size;
 	Vec2f uvMax = (offset + crop) / size;
 	const VulkanRenderer::OverlayVertex quad[4] = {
@@ -415,7 +421,7 @@ void VRGraphicsVulkan::drawEyeToWindow(const Vec2i & windowSize) {
 		{ { -1.f, 1.f, 0.f, 1.f }, { uvMin.x, uvMin.y } },
 		{ { 1.f, 1.f, 0.f, 1.f }, { uvMax.x, uvMin.y } },
 	};
-	getVulkanRenderer()->drawOverlay(VulkanRenderer::StereoOutput, quad, 4, false);
+	renderer->drawOverlay(VulkanRenderer::StereoOutput, quad, 4, false);
 
 }
 

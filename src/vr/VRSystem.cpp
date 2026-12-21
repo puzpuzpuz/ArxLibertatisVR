@@ -1649,6 +1649,7 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 				for(size_t eye = 0; eye < EyeCount; eye++) {
 					if(!m_graphics->copyEyeToImage(eye, image)) {
 						m_eyeCopyFailed = true;
+						break;
 					}
 				}
 			}
@@ -1660,6 +1661,7 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 		for(size_t eye = 0; eye < EyeCount; eye++) {
 			u64 image = acquireEyeImage(eye);
 			if(!image) {
+				m_eyeCopyFailed = true;
 				continue;
 			}
 			{
