@@ -391,7 +391,7 @@ bool VRGraphicsVulkan::endStereo(bool uiActive) {
 bool VRGraphicsVulkan::copyEyeToImage(size_t eye, u64 image) {
 
 	VulkanRenderer * renderer = getVulkanRenderer();
-	return renderer->copyStereoEyeToImage(eye, toImage(image), m_multiviewSwapchain ? uint32_t(eye) : 0u);
+	return renderer && renderer->copyStereoEyeToImage(eye, toImage(image), m_multiviewSwapchain ? uint32_t(eye) : 0u);
 
 }
 

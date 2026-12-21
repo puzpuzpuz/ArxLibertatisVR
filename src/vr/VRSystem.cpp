@@ -1662,7 +1662,7 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 			u64 image = acquireEyeImage(eye);
 			if(!image) {
 				m_eyeCopyFailed = true;
-				continue;
+				break;
 			}
 			{
 				VRPerfTimer copyTimer(VRPerfImageCopy);
@@ -1672,6 +1672,9 @@ void VRSystem::endStereoRender(const Vec2i & windowSize) {
 			}
 			if(!m_graphics->defersSwapchainRelease()) {
 				releaseEyeImage(eye);
+			}
+			if(m_eyeCopyFailed) {
+				break;
 			}
 		}
 	}
