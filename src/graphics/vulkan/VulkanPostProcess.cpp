@@ -575,14 +575,18 @@ VkImageView VulkanRenderer::getRuntimeImageView(VkImage image, uint32_t layer) {
 	return view;
 }
 
-void VulkanRenderer::registerRuntimeFoveationImage(VkImage swapchainImage, VkImage fdmImage, bool dynamic) {
+bool VulkanRenderer::registerRuntimeFoveationImage(VkImage swapchainImage, VkImage fdmImage, bool dynamic) {
 	if(!swapchainImage || !fdmImage) {
-		return;
+		return false;
 	}
 	RuntimeImageViews & entry = m_runtimeImageViews[swapchainImage];
 	entry.fdmImage = fdmImage;
 	entry.fdmDynamic = dynamic;
 	entry.fdmFailed = false;
+	// Created up front: a foveated (subsampled) image cannot be drawn into without both views, so a failure here
+	// lets VRSystem::createSwapchains() fall back to a non-foveated swapchain instead of dropping every frame
+	return getRuntimeArrayImageView(swapchainImage) != VK_NULL_HANDLE
+	       && getRuntimeFdmImageView(swapchainImage) != VK_NULL_HANDLE;
 }
 
 VkImageView VulkanRenderer::getRuntimeArrayImageView(VkImage image) {
@@ -1095,9 +1099,10 @@ VkFramebuffer VulkanRenderer::getStereoFramebuffer(VkRenderPass renderPass, cons
 	VkFramebuffer framebuffer = VK_NULL_HANDLE;
 	if(vkCreateFramebuffer(m_device, &info, nullptr, &framebuffer) != VK_SUCCESS) {
 		LogError << "Failed to create Vulkan stereo framebuffer";
-		return VK_NULL_HANDLE;
+		framebuffer = VK_NULL_HANDLE;
 	}
 
+	// Also remember failures so that they are not retried (and logged) for every draw, see beginRendering()
 	m_stereoFramebuffers.emplace(key, framebuffer);
 	return framebuffer;
 }
@@ -1412,33 +1417,30 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 		return false;
 	}
 
-	if(!m_createRenderPass2 || !m_blitMultiviewVertexShader || !m_blitArrayPixelShader) {
+	VkRenderPass renderPass = VK_NULL_HANDLE;
+	VkFramebuffer framebuffer = VK_NULL_HANDLE;
+	if(m_createRenderPass2 && m_blitMultiviewVertexShader && m_blitArrayPixelShader) {
+		VkImageView arrayView = getRuntimeArrayImageView(targetImage);
+		VkImageView fdmView = hasFdm ? getRuntimeFdmImageView(targetImage) : VK_NULL_HANDLE;
+		if(arrayView && (!hasFdm || fdmView)) {
+			renderPass = getStereoComposeRenderPass(hasFdm);
+		}
+		if(renderPass) {
+			VkImageView attachments[2] = { arrayView, fdmView };
+			framebuffer = getStereoFramebuffer(renderPass, attachments, hasFdm ? 2u : 1u, m_stereoSize);
+		}
+	}
+	if(!framebuffer) {
 		if(hasFdm) {
+			// A subsampled (foveated) image needs its density map, see registerRuntimeFoveationImage()
 			return false;
 		}
-		// Fallback when VkRenderPass2 or multiview blit shaders are unavailable: draw each layer via dynamic rendering
+		// No single-pass multiview compose (no VkRenderPass2, shaders, array view or framebuffer): draw each layer
 		return composeSceneToDirectEyes(scene, targetImage, targetImage, true);
 	}
 
 	beginFrame();
 	endRendering();
-
-	VkImageView arrayView = getRuntimeArrayImageView(targetImage);
-	VkImageView fdmView = hasFdm ? getRuntimeFdmImageView(targetImage) : VK_NULL_HANDLE;
-	if(!arrayView || (hasFdm && !fdmView)) {
-		return false;
-	}
-
-	VkRenderPass renderPass = getStereoComposeRenderPass(hasFdm);
-	if(!renderPass) {
-		return false;
-	}
-
-	VkImageView attachments[2] = { arrayView, fdmView };
-	VkFramebuffer framebuffer = getStereoFramebuffer(renderPass, attachments, hasFdm ? 2u : 1u, m_stereoSize);
-	if(!framebuffer) {
-		return false;
-	}
 
 	transition(scene, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 

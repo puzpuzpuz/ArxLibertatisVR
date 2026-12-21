@@ -407,11 +407,15 @@ bool VRGraphicsVulkan::enumerateFoveatedImages(XrSwapchain swapchain, std::vecto
 		}
 	}
 
+	// Registered images are listed even on failure, so that the caller releases their views with the swapchain
 	images.clear();
 	images.reserve(imageCount);
 	for(uint32_t i = 0; i < imageCount; i++) {
 		images.push_back(u64(reinterpret_cast<uintptr_t>(vulkanImages[i].image)));
-		renderer->registerRuntimeFoveationImage(vulkanImages[i].image, foveationImages[i].image, dynamic);
+		if(!renderer->registerRuntimeFoveationImage(vulkanImages[i].image, foveationImages[i].image, dynamic)) {
+			LogWarning << "OpenXR: foveated swapchain image " << i << " cannot be rendered to";
+			return false;
+		}
 	}
 	fdmSize = Vec2i(s32(foveationImages[0].width), s32(foveationImages[0].height));
 

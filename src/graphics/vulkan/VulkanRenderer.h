@@ -248,8 +248,11 @@ public:
 	bool supportsFragmentDensityMap() const { return m_fragmentDensityMap; }
 	//! Whether VK_EXT_fragment_density_map dynamic density maps are supported
 	bool supportsDynamicFragmentDensityMap() const { return m_fragmentDensityMapDynamic; }
-	//! Associate an XR_FB_foveation_vulkan density map VkImage with its OpenXR swapchain VkImage
-	void registerRuntimeFoveationImage(VkImage swapchainImage, VkImage fdmImage, bool dynamic);
+	/*!
+	 * Associate an XR_FB_foveation_vulkan density map VkImage with its OpenXR swapchain VkImage
+	 * \return false if the 2-layer color view or the density map view of the image cannot be created
+	 */
+	bool registerRuntimeFoveationImage(VkImage swapchainImage, VkImage fdmImage, bool dynamic);
 	//! Set the OpenXR eye swapchain image(s) for direct rendering / composition (VK_NULL_HANDLE to use m_stereoOutput)
 	void setStereoDirectImages(VkImage eye0, VkImage eye1, bool foveated);
 
