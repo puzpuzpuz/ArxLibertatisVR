@@ -69,6 +69,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "scene/Object.h"
 #include "scene/GameSound.h"
 #include "scene/Interactive.h"
+#include "scene/Rooms.h"
 #include "scene/Tiles.h"
 
 #include "util/Range.h"
@@ -269,6 +270,51 @@ static const float SpecularLightDistance = 1000.f;
 // Lights outside of a cone with this half angle around the view direction cannot light visible pixels
 static const float SpecularLightCone = glm::radians(65.f);
 
+#ifdef __ANDROID__
+namespace {
+
+// Per-room and scene light budgets on Android / Quest 3 to keep pixelLighting() within the 72 Hz GPU budget
+constexpr size_t MaxAndroidRoomLights = 10;
+constexpr size_t MaxAndroidSpecularLights = 4;
+constexpr size_t MaxAndroidSceneLights = 10;
+
+std::vector<Renderer::PixelLight> g_framePixelLights;
+size_t g_frameDiffuseLightCount = 0;
+std::vector<Renderer::PixelLight> g_scenePixelLights;
+RoomHandle g_lastUploadedLightRoom;
+
+float pixelLightBrightness(const Renderer::PixelLight & light) {
+	return (light.color.r * 0.299f + light.color.g * 0.587f + light.color.b * 0.114f) * light.intensity;
+}
+
+void selectCappedPixelLights(std::vector<std::pair<float, size_t>> & diffuseCandidates,
+                             std::vector<std::pair<float, size_t>> & specularCandidates,
+                             size_t maxTotal, size_t maxSpecular,
+                             std::vector<Renderer::PixelLight> & out) {
+	auto byScoreDesc = [](const auto & a, const auto & b) { return a.first > b.first; };
+	size_t diffuseTake = std::min(diffuseCandidates.size(), maxTotal);
+	if(diffuseCandidates.size() > diffuseTake) {
+		std::partial_sort(diffuseCandidates.begin(), diffuseCandidates.begin() + diffuseTake,
+		                  diffuseCandidates.end(), byScoreDesc);
+	}
+	size_t specularTake = std::min(specularCandidates.size(), std::min(maxSpecular, maxTotal - diffuseTake));
+	if(specularCandidates.size() > specularTake) {
+		std::partial_sort(specularCandidates.begin(), specularCandidates.begin() + specularTake,
+		                  specularCandidates.end(), byScoreDesc);
+	}
+	out.clear();
+	out.reserve(diffuseTake + specularTake);
+	for(size_t i = 0; i < diffuseTake; i++) {
+		out.push_back(g_framePixelLights[diffuseCandidates[i].second]);
+	}
+	for(size_t i = 0; i < specularTake; i++) {
+		out.push_back(g_framePixelLights[specularCandidates[i].second]);
+	}
+}
+
+} // anonymous namespace
+#endif
+
 void UploadPixelLights() {
 	
 	if(!GRenderer->usesPixelLighting()) {
@@ -277,6 +323,12 @@ void UploadPixelLights() {
 	
 	// Improve vision recolors the world on the CPU
 	if(player.m_improve) {
+		#ifdef __ANDROID__
+		g_framePixelLights.clear();
+		g_scenePixelLights.clear();
+		g_frameDiffuseLightCount = 0;
+		g_lastUploadedLightRoom = RoomHandle();
+		#endif
 		GRenderer->setPixelLights(nullptr, 0);
 		return;
 	}
@@ -293,6 +345,9 @@ void UploadPixelLights() {
 		pixelLight.color = light.rgb255 * (1.f / 255.f);
 		pixelLight.intensity = light.intensity * GLOBAL_LIGHT_FACTOR * 0.5f;
 	}
+	#ifdef __ANDROID__
+	size_t diffuseCount = count;
+	#endif
 	
 	// Static lights are already in the vertex colors but can add highlights to shiny surfaces
 	static std::vector<std::pair<float, const EERIE_LIGHT *>> nearby;
@@ -330,9 +385,108 @@ void UploadPixelLights() {
 		pixelLight.specularOnly = true;
 	}
 	
+	#ifdef __ANDROID__
+	g_framePixelLights.assign(lights.data(), lights.data() + count);
+	g_frameDiffuseLightCount = diffuseCount;
+	g_lastUploadedLightRoom = RoomHandle();
+	
+	// Build a camera-prioritized capped list for entities, water, and rooms without bounds
+	static std::vector<std::pair<float, size_t>> diffuseCandidates;
+	static std::vector<std::pair<float, size_t>> specularCandidates;
+	diffuseCandidates.clear();
+	specularCandidates.clear();
+	const Vec3f camPos = g_camera->m_pos;
+	for(size_t i = 0; i < g_framePixelLights.size(); i++) {
+		const Renderer::PixelLight & light = g_framePixelLights[i];
+		float dist = fdist(light.position, camPos);
+		float effDist = std::max(dist - light.fallStart, 0.f);
+		float atten = 1.f / (1.f + effDist / std::max(light.fallEnd, 100.f));
+		float score = pixelLightBrightness(light) * atten;
+		if(i < g_frameDiffuseLightCount) {
+			diffuseCandidates.emplace_back(score, i);
+		} else {
+			specularCandidates.emplace_back(score, i);
+		}
+	}
+	selectCappedPixelLights(diffuseCandidates, specularCandidates, MaxAndroidSceneLights, MaxAndroidSpecularLights,
+	                        g_scenePixelLights);
+	GRenderer->setPixelLights(g_scenePixelLights.data(), g_scenePixelLights.size());
+	#else
 	GRenderer->setPixelLights(lights.data(), count);
+	#endif
 
 }
+
+#ifdef __ANDROID__
+void UploadRoomPixelLights(RoomHandle roomIndex) {
+	
+	if(!GRenderer->usesPixelLighting() || player.m_improve || g_framePixelLights.empty()) {
+		return;
+	}
+	if(roomIndex == g_lastUploadedLightRoom) {
+		return;
+	}
+	if(!g_rooms || !roomIndex || size_t(roomIndex) >= g_rooms->rooms.size()) {
+		RestoreScenePixelLights();
+		return;
+	}
+	
+	const Room & room = g_rooms->rooms[roomIndex];
+	if(!room.hasBounds) {
+		RestoreScenePixelLights();
+		return;
+	}
+	
+	static std::vector<std::pair<float, size_t>> diffuseCandidates;
+	static std::vector<std::pair<float, size_t>> specularCandidates;
+	static std::vector<Renderer::PixelLight> roomLights;
+	diffuseCandidates.clear();
+	specularCandidates.clear();
+	
+	const Vec3f camPos = g_camera->m_pos;
+	for(size_t i = 0; i < g_framePixelLights.size(); i++) {
+		const Renderer::PixelLight & light = g_framePixelLights[i];
+		if(light.fallEnd <= 0.f) {
+			continue;
+		}
+		Vec3f clamped = glm::clamp(light.position, room.boundsMin, room.boundsMax);
+		Vec3f diff = light.position - clamped;
+		float dist2ToRoom = glm::dot(diff, diff);
+		if(dist2ToRoom >= light.fallEnd * light.fallEnd) {
+			continue;
+		}
+		float distToRoom = std::sqrt(dist2ToRoom);
+		float roomAtten = (distToRoom <= light.fallStart)
+		                  ? 1.f
+		                  : glm::clamp((light.fallEnd - distToRoom) / std::max(light.fallEnd - light.fallStart, 0.0001f),
+		                               0.f, 1.f);
+		float distToCam = fdist(light.position, camPos);
+		float camWeight = 1.f / (1.f + distToCam / 600.f);
+		float score = pixelLightBrightness(light) * roomAtten * (0.35f + 0.65f * camWeight);
+		if(i < g_frameDiffuseLightCount) {
+			diffuseCandidates.emplace_back(score, i);
+		} else {
+			specularCandidates.emplace_back(score, i);
+		}
+	}
+	
+	selectCappedPixelLights(diffuseCandidates, specularCandidates, MaxAndroidRoomLights, MaxAndroidSpecularLights,
+	                        roomLights);
+	g_lastUploadedLightRoom = roomIndex;
+	GRenderer->setPixelLights(roomLights.data(), roomLights.size());
+	
+}
+
+void RestoreScenePixelLights() {
+	
+	if(!GRenderer->usesPixelLighting() || player.m_improve || !g_lastUploadedLightRoom) {
+		return;
+	}
+	g_lastUploadedLightRoom = RoomHandle();
+	GRenderer->setPixelLights(g_scenePixelLights.data(), g_scenePixelLights.size());
+	
+}
+#endif
 
 namespace {
 
