@@ -702,6 +702,35 @@ void VulkanRenderer::releaseRuntimeImageViews(const std::vector<VkImage> & image
 
 }
 
+void VulkanRenderer::releaseRuntimeColorImageViews() {
+
+	if(m_runtimeImageViews.empty()) {
+		return;
+	}
+
+	if(m_device) {
+		submitCommands();
+		vkDeviceWaitIdle(m_device);
+		releaseStereoFramebuffers(false);
+		flushDeferredReleases();
+		for(auto & entry : m_runtimeImageViews) {
+			for(size_t i = 0; i < std::size(entry.second.layerViews); i++) {
+				if(entry.second.layerViews[i]) {
+					vkDestroyImageView(m_device, entry.second.layerViews[i], nullptr);
+					entry.second.layerViews[i] = VK_NULL_HANDLE;
+				}
+				entry.second.failed[i] = false;
+			}
+			if(entry.second.arrayView) {
+				vkDestroyImageView(m_device, entry.second.arrayView, nullptr);
+				entry.second.arrayView = VK_NULL_HANDLE;
+			}
+			entry.second.arrayFailed = false;
+		}
+	}
+
+}
+
 void VulkanRenderer::clearRuntimeImageViews() {
 
 	if(m_runtimeImageViews.empty()) {
@@ -829,7 +858,6 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 		ext0.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
 		                     | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
 		                     | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		ext0.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 	} else if(mode == StereoPassDirectGrading) {
 		subpassCount = 2;
 		uint32_t colorIdx = addAttachment(m_colorFormat, samples, VK_ATTACHMENT_LOAD_OP_CLEAR,
@@ -887,7 +915,6 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 		ext0.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
 		                     | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
 		                     | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		ext0.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 
 		VkSubpassDependency2 & ext1 = dependencies[dependencyCount++];
 		ext1 = { VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2 };
@@ -897,7 +924,6 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 		ext1.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 		ext1.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 		ext1.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-		ext1.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 
 		VkSubpassDependency2 & dep01 = dependencies[dependencyCount++];
 		dep01 = { VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2 };
@@ -947,7 +973,6 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 		ext0.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
 		                     | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
 		                     | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		ext0.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 	}
 
 	subpasses[0] = { VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2 };
@@ -1048,7 +1073,6 @@ VkRenderPass VulkanRenderer::getStereoComposeRenderPass(bool hasFdm) {
 	dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
 	dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 	dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-	dependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
 
 	VkRenderPassCreateInfo2 info = { VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2 };
 	info.pNext = hasFdm ? &fdmInfo : nullptr;

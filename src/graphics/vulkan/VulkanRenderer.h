@@ -601,6 +601,7 @@ private:
 	VkImageView getRuntimeImageView(VkImage image, uint32_t layer = 0);
 	VkImageView getRuntimeArrayImageView(VkImage image);
 	VkImageView getRuntimeFdmImageView(VkImage image);
+	void releaseRuntimeColorImageViews();
 	void clearRuntimeImageViews();
 	bool hasSceneStencilView() const { return m_sceneStencilViews[0] != VK_NULL_HANDLE; }
 	VkPipeline getReliefPipeline();

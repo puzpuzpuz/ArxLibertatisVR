@@ -1033,7 +1033,7 @@ bool VulkanRenderer::createSwapchain() {
 		if(hadTargets) {
 			releaseSizeDependentResources();
 		}
-		clearRuntimeImageViews();
+		releaseRuntimeColorImageViews();
 		vkDeviceWaitIdle(m_device);
 		flushDeferredReleases();
 		releaseStereoFramebuffers(false);
@@ -1441,11 +1441,16 @@ void VulkanRenderer::beginScene() {
 					bool fdmOk = !m_stereoDirectFoveated
 					             || getRuntimeFdmImageView(m_stereoDirectEyes[0]) != VK_NULL_HANDLE;
 					if(fdmOk && getRuntimeArrayImageView(m_stereoDirectEyes[0]) != VK_NULL_HANDLE) {
+						StereoPassMode directMode = StereoPassOffscreen;
 						if(m_colorGrading == 0) {
-							passMode = StereoPassDirectResolve;
-							subsampled = m_stereoDirectFoveated;
+							directMode = StereoPassDirectResolve;
 						} else if(m_gradingSubpassShader != VK_NULL_HANDLE) {
-							passMode = StereoPassDirectGrading;
+							directMode = StereoPassDirectGrading;
+						}
+						if(directMode != StereoPassOffscreen
+						   && getStereoRenderPass(directMode, samples, m_stereoDirectFoveated, false)
+						      != VK_NULL_HANDLE) {
+							passMode = directMode;
 							subsampled = m_stereoDirectFoveated;
 						}
 					}
@@ -1462,11 +1467,23 @@ void VulkanRenderer::beginScene() {
 		// The scene has its own targets for the render scale and the effects applied after it
 		return;
 	}
-	if((size != m_sceneSize || samples != m_sceneSamples || multiview != m_sceneMultiview
-	    || passMode != m_scenePassMode || subsampled != m_sceneSubsampled
-	    || bool(m_bloomTargets[0].image) != m_bloom)
-	   && !createSceneTargets(size, samples, multiview, passMode, subsampled)) {
-		return;
+	if(size != m_sceneSize || samples != m_sceneSamples || multiview != m_sceneMultiview
+	   || passMode != m_scenePassMode || subsampled != m_sceneSubsampled
+	   || bool(m_bloomTargets[0].image) != m_bloom) {
+		if(!createSceneTargets(size, samples, multiview, passMode, subsampled)) {
+			// Fall back to non-subsampled offscreen targets if direct / subsampled creation failed
+			if(passMode == StereoPassDirectResolve || passMode == StereoPassDirectGrading) {
+				passMode = StereoPassOffscreen;
+				subsampled = false;
+				if(!createSceneTargets(size, samples, multiview, passMode, subsampled)) {
+					m_drawingScene = false;
+					return;
+				}
+			} else {
+				m_drawingScene = false;
+				return;
+			}
+		}
 	}
 
 	endRendering();
@@ -1782,84 +1799,87 @@ void VulkanRenderer::beginRendering() {
 
 		bool storeStencil = (m_scenePassMode == StereoPassOffscreen && hasSceneStencilView());
 		VkRenderPass renderPass = getStereoRenderPass(m_scenePassMode, m_sceneSamples, m_sceneSubsampled, storeStencil);
-		if(!renderPass) {
-			return;
-		}
-
-		VkImageView attachments[5] = {};
-		uint32_t attachmentCount = 0;
-		bool msaa = (m_sceneSamples != VK_SAMPLE_COUNT_1_BIT);
-		if(m_scenePassMode == StereoPassDirectResolve) {
-			if(msaa) {
+		VkFramebuffer framebuffer = VK_NULL_HANDLE;
+		if(renderPass) {
+			VkImageView attachments[5] = {};
+			uint32_t attachmentCount = 0;
+			bool msaa = (m_sceneSamples != VK_SAMPLE_COUNT_1_BIT);
+			if(m_scenePassMode == StereoPassDirectResolve) {
+				if(msaa) {
+					attachments[attachmentCount++] = m_sceneColor.view;
+					attachments[attachmentCount++] = m_sceneDepth.view;
+					attachments[attachmentCount++] = swapchainView;
+				} else {
+					attachments[attachmentCount++] = swapchainView;
+					attachments[attachmentCount++] = m_sceneDepth.view;
+				}
+			} else if(m_scenePassMode == StereoPassDirectGrading) {
 				attachments[attachmentCount++] = m_sceneColor.view;
 				attachments[attachmentCount++] = m_sceneDepth.view;
+				if(msaa) {
+					attachments[attachmentCount++] = m_sceneResolved.view;
+				}
 				attachments[attachmentCount++] = swapchainView;
 			} else {
-				attachments[attachmentCount++] = swapchainView;
+				attachments[attachmentCount++] = m_sceneColor.view;
 				attachments[attachmentCount++] = m_sceneDepth.view;
+				if(msaa) {
+					attachments[attachmentCount++] = m_sceneResolved.view;
+				}
 			}
-		} else if(m_scenePassMode == StereoPassDirectGrading) {
-			attachments[attachmentCount++] = m_sceneColor.view;
-			attachments[attachmentCount++] = m_sceneDepth.view;
-			if(msaa) {
-				attachments[attachmentCount++] = m_sceneResolved.view;
+			if(m_sceneSubsampled) {
+				attachments[attachmentCount++] = fdmView;
 			}
-			attachments[attachmentCount++] = swapchainView;
-		} else {
-			attachments[attachmentCount++] = m_sceneColor.view;
-			attachments[attachmentCount++] = m_sceneDepth.view;
-			if(msaa) {
-				attachments[attachmentCount++] = m_sceneResolved.view;
-			}
-		}
-		if(m_sceneSubsampled) {
-			attachments[attachmentCount++] = fdmView;
-		}
 
-		VkFramebuffer framebuffer = getStereoFramebuffer(renderPass, attachments, attachmentCount, m_sceneSize);
+			framebuffer = getStereoFramebuffer(renderPass, attachments, attachmentCount, m_sceneSize);
+		}
 		if(!framebuffer) {
+			if(direct) {
+				return;
+			}
+			// StereoPassOffscreen targets are identical to StereoPassDynamic: fall through to dynamic rendering
+		} else {
+			bool msaa = (m_sceneSamples != VK_SAMPLE_COUNT_1_BIT);
+			PendingClear pending = m_pendingClear[TargetScene];
+			m_pendingClear[TargetScene] = PendingClear();
+
+			VkClearValue clearValues[2] = {};
+			if(pending.color) {
+				clearValues[0].color = pending.colorValue;
+			}
+			clearValues[1].depthStencil = { pending.depth ? pending.depthValue : 1.f,
+			                                pending.stencil ? pending.stencilValue : 0u };
+
+			VkRenderPassBeginInfo beginInfo = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+			beginInfo.renderPass = renderPass;
+			beginInfo.framebuffer = framebuffer;
+			beginInfo.renderArea = { { 0, 0 }, { uint32_t(m_sceneSize.x), uint32_t(m_sceneSize.y) } };
+			beginInfo.clearValueCount = 2;
+			beginInfo.pClearValues = clearValues;
+
+			VkSubpassBeginInfo subpassBegin = { VK_STRUCTURE_TYPE_SUBPASS_BEGIN_INFO };
+			subpassBegin.contents = VK_SUBPASS_CONTENTS_INLINE;
+			m_cmdBeginRenderPass2(m_frames[m_frameIndex].commands, &beginInfo, &subpassBegin);
+
+			if(m_sceneColor.image) {
+				m_sceneColor.layout = (m_scenePassMode == StereoPassDirectGrading && !msaa)
+				                      ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+				                      : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			}
+			m_sceneDepth.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+			if(m_sceneResolved.image) {
+				m_sceneResolved.layout = (m_scenePassMode == StereoPassDirectGrading)
+				                         ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+				                         : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+			}
+
+			m_activeStereoRenderPass = renderPass;
+			m_activeStereoSubpass = 0;
+			m_activeStereoSubpassCount = (m_scenePassMode == StereoPassDirectGrading) ? 2u : 1u;
+			m_scenePassStarted = true;
+			m_renderingActive = true;
 			return;
 		}
-
-		PendingClear pending = m_pendingClear[TargetScene];
-		m_pendingClear[TargetScene] = PendingClear();
-
-		VkClearValue clearValues[2] = {};
-		if(pending.color) {
-			clearValues[0].color = pending.colorValue;
-		}
-		clearValues[1].depthStencil = { pending.depth ? pending.depthValue : 1.f,
-		                                pending.stencil ? pending.stencilValue : 0u };
-
-		VkRenderPassBeginInfo beginInfo = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
-		beginInfo.renderPass = renderPass;
-		beginInfo.framebuffer = framebuffer;
-		beginInfo.renderArea = { { 0, 0 }, { uint32_t(m_sceneSize.x), uint32_t(m_sceneSize.y) } };
-		beginInfo.clearValueCount = 2;
-		beginInfo.pClearValues = clearValues;
-
-		VkSubpassBeginInfo subpassBegin = { VK_STRUCTURE_TYPE_SUBPASS_BEGIN_INFO };
-		subpassBegin.contents = VK_SUBPASS_CONTENTS_INLINE;
-		m_cmdBeginRenderPass2(m_frames[m_frameIndex].commands, &beginInfo, &subpassBegin);
-
-		if(m_sceneColor.image) {
-			m_sceneColor.layout = (m_scenePassMode == StereoPassDirectGrading && !msaa)
-			                      ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			                      : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		}
-		m_sceneDepth.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-		if(m_sceneResolved.image) {
-			m_sceneResolved.layout = (m_scenePassMode == StereoPassDirectGrading)
-			                         ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			                         : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		}
-
-		m_activeStereoRenderPass = renderPass;
-		m_activeStereoSubpass = 0;
-		m_activeStereoSubpassCount = (m_scenePassMode == StereoPassDirectGrading) ? 2u : 1u;
-		m_scenePassStarted = true;
-		m_renderingActive = true;
-		return;
 	}
 
 	// The 3D scene has its own targets (see beginScene), the VR interface layer too (see setOutputTargetActive)
