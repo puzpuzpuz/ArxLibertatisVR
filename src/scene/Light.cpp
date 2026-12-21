@@ -390,26 +390,48 @@ void UploadPixelLights() {
 	g_frameDiffuseLightCount = diffuseCount;
 	g_lastUploadedLightRoom = RoomHandle();
 	
-	// Build a camera-prioritized capped list for entities, water, and rooms without bounds
-	static std::vector<std::pair<float, size_t>> diffuseCandidates;
-	static std::vector<std::pair<float, size_t>> specularCandidates;
-	diffuseCandidates.clear();
-	specularCandidates.clear();
+	// Build a camera-prioritized capped list for entities, water, and rooms without bounds.
+	// Rank diffuse and specular-only lights together by camera-weighted score (still capping specular-only lights)
+	// so distant dynamic lights do not starve nearby static lights for model/water highlights.
+	static std::vector<std::pair<float, size_t>> sceneCandidates;
+	sceneCandidates.clear();
 	const Vec3f camPos = g_camera->m_pos;
 	for(size_t i = 0; i < g_framePixelLights.size(); i++) {
 		const Renderer::PixelLight & light = g_framePixelLights[i];
+		if(light.fallEnd <= 0.f) {
+			continue;
+		}
 		float dist = fdist(light.position, camPos);
 		float effDist = std::max(dist - light.fallStart, 0.f);
 		float atten = 1.f / (1.f + effDist / std::max(light.fallEnd, 100.f));
 		float score = pixelLightBrightness(light) * atten;
-		if(i < g_frameDiffuseLightCount) {
-			diffuseCandidates.emplace_back(score, i);
-		} else {
-			specularCandidates.emplace_back(score, i);
+		sceneCandidates.emplace_back(score, i);
+	}
+	std::sort(sceneCandidates.begin(), sceneCandidates.end(),
+	          [](const auto & a, const auto & b) { return a.first > b.first; });
+	static std::vector<size_t> selectedDiffuse;
+	static std::vector<size_t> selectedSpecular;
+	selectedDiffuse.clear();
+	selectedSpecular.clear();
+	for(const auto & [score, idx] : sceneCandidates) {
+		ARX_UNUSED(score);
+		if(selectedDiffuse.size() + selectedSpecular.size() >= MaxAndroidSceneLights) {
+			break;
+		}
+		if(idx < g_frameDiffuseLightCount) {
+			selectedDiffuse.push_back(idx);
+		} else if(selectedSpecular.size() < MaxAndroidSpecularLights) {
+			selectedSpecular.push_back(idx);
 		}
 	}
-	selectCappedPixelLights(diffuseCandidates, specularCandidates, MaxAndroidSceneLights, MaxAndroidSpecularLights,
-	                        g_scenePixelLights);
+	g_scenePixelLights.clear();
+	g_scenePixelLights.reserve(selectedDiffuse.size() + selectedSpecular.size());
+	for(size_t idx : selectedDiffuse) {
+		g_scenePixelLights.push_back(g_framePixelLights[idx]);
+	}
+	for(size_t idx : selectedSpecular) {
+		g_scenePixelLights.push_back(g_framePixelLights[idx]);
+	}
 	GRenderer->setPixelLights(g_scenePixelLights.data(), g_scenePixelLights.size());
 	#else
 	GRenderer->setPixelLights(lights.data(), count);

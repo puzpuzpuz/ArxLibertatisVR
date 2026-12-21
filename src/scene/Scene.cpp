@@ -1444,6 +1444,9 @@ static void BackgroundRenderTransparent(RoomHandle roomIndex) {
 	ARX_PROFILE_FUNC();
 	
 	Room & room = g_rooms->rooms[roomIndex];
+	#ifdef __ANDROID__
+	bool uploadedRoomLights = false;
+	#endif
 	
 	for(TextureContainer & material : util::dereference(room.ppTextureContainer)) {
 		
@@ -1454,6 +1457,13 @@ static void BackgroundRenderTransparent(RoomHandle roomIndex) {
 		if(empty) {
 			continue;
 		}
+		
+		#ifdef __ANDROID__
+		if(!uploadedRoomLights) {
+			UploadRoomPixelLights(roomIndex);
+			uploadedRoomLights = true;
+		}
+		#endif
 		
 		GRenderer->SetTexture(0, &material);
 		
@@ -1689,6 +1699,9 @@ void ARX_SCENE_Render() {
 		for(RoomHandle room : g_rooms->visibleRooms) {
 			BackgroundRenderTransparent(room);
 		}
+		#ifdef __ANDROID__
+		RestoreScenePixelLights();
+		#endif
 	}
 	
 	RenderWater();

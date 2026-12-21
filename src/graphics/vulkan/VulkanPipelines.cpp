@@ -1401,9 +1401,6 @@ void VulkanRenderer::createReliefMap(VkImage sourceImage, VkImageView sourceView
 		height = std::max(height >> 1, uint32_t(1));
 		mipShift++;
 	}
-#else
-	ARX_UNUSED(sourceFormat);
-	ARX_UNUSED(sourceComponents);
 #endif
 	uint32_t levels = vulkanMipLevels(width, height);
 
