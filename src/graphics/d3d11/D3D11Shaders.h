@@ -488,7 +488,7 @@ PSOutput psMain(PSInput input) {
 			[branch] if(cosView > 0.05 && fade > 0 && abs(det) > 1e-20 && uvPerWorld > 0) {
 				float depth = reliefParams.y * fade / uvPerWorld;
 				float2 offset = -float2(dot(gradU, viewDir), dot(gradV, viewDir)) / det * (depth / max(cosView, 0.2));
-				int steps = int(lerp(PomLinearMax, PomLinearMin, cosView));
+				int steps = int(lerp(PomLinearMax, PomLinearMin, saturate(cosView)));
 				float stepSize = 1.0 / steps;
 				float2 uv = uv0 - offset * 0.5;
 				float2 delta = offset * stepSize;
@@ -631,7 +631,7 @@ PSOutput psMain(PSInput input
 			// Texture coordinate change from the surface to the full depth along the view ray
 			float depth = reliefParams.y * fade / uvPerWorld;
 			float2 offset = -float2(dot(gradU, view), dot(gradV, view)) / det * (depth / max(cosView, 0.2));
-			int steps = int(lerp(PomLinearMax, PomLinearMin, cosView));
+			int steps = int(lerp(PomLinearMax, PomLinearMin, saturate(cosView)));
 			float stepSize = 1.0 / steps;
 			float2 uv = uv0 - offset * 0.5;
 			float2 delta = offset * stepSize;

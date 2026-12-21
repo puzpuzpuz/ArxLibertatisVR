@@ -279,30 +279,28 @@ constexpr size_t MaxAndroidSpecularLights = 4;
 constexpr size_t MaxAndroidSceneLights = 10;
 
 std::vector<Renderer::PixelLight> g_framePixelLights;
+std::vector<float> g_framePixelLightStrengths;
 size_t g_frameDiffuseLightCount = 0;
 std::vector<Renderer::PixelLight> g_scenePixelLights;
 RoomHandle g_lastUploadedLightRoom;
 
-// Ranking strength of a light. Not its color: background lights like torches randomize their color every frame
-// (see TreatBackgroundDynlights()), which would swap lights around the cap from one frame to the next.
-float pixelLightStrength(const Renderer::PixelLight & light) {
-	return light.intensity;
+bool comparePixelLightScoreDesc(const std::pair<float, size_t> & a, const std::pair<float, size_t> & b) {
+	return (a.first != b.first) ? (a.first > b.first) : (a.second < b.second);
 }
 
 void selectCappedPixelLights(std::vector<std::pair<float, size_t>> & diffuseCandidates,
                              std::vector<std::pair<float, size_t>> & specularCandidates,
                              size_t maxTotal, size_t maxSpecular,
                              std::vector<Renderer::PixelLight> & out) {
-	auto byScoreDesc = [](const auto & a, const auto & b) { return a.first > b.first; };
 	size_t diffuseTake = std::min(diffuseCandidates.size(), maxTotal);
 	if(diffuseCandidates.size() > diffuseTake) {
 		std::partial_sort(diffuseCandidates.begin(), diffuseCandidates.begin() + diffuseTake,
-		                  diffuseCandidates.end(), byScoreDesc);
+		                  diffuseCandidates.end(), comparePixelLightScoreDesc);
 	}
 	size_t specularTake = std::min(specularCandidates.size(), std::min(maxSpecular, maxTotal - diffuseTake));
 	if(specularCandidates.size() > specularTake) {
 		std::partial_sort(specularCandidates.begin(), specularCandidates.begin() + specularTake,
-		                  specularCandidates.end(), byScoreDesc);
+		                  specularCandidates.end(), comparePixelLightScoreDesc);
 	}
 	out.clear();
 	out.reserve(diffuseTake + specularTake);
@@ -327,6 +325,7 @@ void UploadPixelLights() {
 	if(player.m_improve) {
 		#ifdef __ANDROID__
 		g_framePixelLights.clear();
+		g_framePixelLightStrengths.clear();
 		g_scenePixelLights.clear();
 		g_frameDiffuseLightCount = 0;
 		g_lastUploadedLightRoom = RoomHandle();
@@ -337,15 +336,28 @@ void UploadPixelLights() {
 	
 	// Same parameters as ApplyTileLights()
 	std::array<Renderer::PixelLight, g_dynamicLightsMax> lights;
+	#ifdef __ANDROID__
+	std::array<float, g_dynamicLightsMax> lightStrengths;
+	const GameInstant now = g_gameTime.now();
+	#endif
 	size_t count = 0;
 	for(size_t i = 0; i < g_culledDynamicLightsCount; i++) {
 		const EERIE_LIGHT & light = *g_culledDynamicLights[i];
-		Renderer::PixelLight & pixelLight = lights[count++];
+		Renderer::PixelLight & pixelLight = lights[count];
 		pixelLight.position = light.pos;
 		pixelLight.fallStart = light.fallstart;
 		pixelLight.fallEnd = light.fallend;
 		pixelLight.color = light.rgb255 * (1.f / 255.f);
 		pixelLight.intensity = light.intensity * GLOBAL_LIGHT_FACTOR * 0.5f;
+		#ifdef __ANDROID__
+		// Active dynamic lights (torches, spells, projectiles) randomize their color every frame, so rank them
+		// by intensity to avoid strobing around the cap. Fading lights ramp rgb down monotonically to black while
+		// intensity stays constant, so scale them by their remaining color peak.
+		bool fading = (light.duration != 0 && now - light.creationTime >= light.duration);
+		float maxChannel = std::max({ pixelLight.color.r, pixelLight.color.g, pixelLight.color.b });
+		lightStrengths[count] = fading ? (pixelLight.intensity * maxChannel) : pixelLight.intensity;
+		#endif
+		count++;
 	}
 	#ifdef __ANDROID__
 	size_t diffuseCount = count;
@@ -378,17 +390,24 @@ void UploadPixelLights() {
 	size_t nearbyCount = std::min(nearby.size(), std::min(MaxSpecularLights, lights.size() - count));
 	for(size_t i = 0; i < nearbyCount; i++) {
 		const EERIE_LIGHT & light = *nearby[i].second;
-		Renderer::PixelLight & pixelLight = lights[count++];
+		Renderer::PixelLight & pixelLight = lights[count];
 		pixelLight.position = light.pos;
 		pixelLight.fallStart = light.fallstart;
 		pixelLight.fallEnd = light.fallend;
 		pixelLight.color = light.rgb;
 		pixelLight.intensity = light.intensity * GLOBAL_LIGHT_FACTOR * 0.5f;
 		pixelLight.specularOnly = true;
+		#ifdef __ANDROID__
+		// Static lights have constant color (no per-frame flicker), so include their color peak in ranking
+		float maxChannel = std::max({ pixelLight.color.r, pixelLight.color.g, pixelLight.color.b });
+		lightStrengths[count] = pixelLight.intensity * maxChannel;
+		#endif
+		count++;
 	}
 	
 	#ifdef __ANDROID__
 	g_framePixelLights.assign(lights.data(), lights.data() + count);
+	g_framePixelLightStrengths.assign(lightStrengths.data(), lightStrengths.data() + count);
 	g_frameDiffuseLightCount = diffuseCount;
 	g_lastUploadedLightRoom = RoomHandle();
 	
@@ -406,11 +425,10 @@ void UploadPixelLights() {
 		float dist = fdist(light.position, camPos);
 		float effDist = std::max(dist - light.fallStart, 0.f);
 		float atten = 1.f / (1.f + effDist / std::max(light.fallEnd, 100.f));
-		float score = pixelLightStrength(light) * atten;
+		float score = g_framePixelLightStrengths[i] * atten;
 		sceneCandidates.emplace_back(score, i);
 	}
-	std::sort(sceneCandidates.begin(), sceneCandidates.end(),
-	          [](const auto & a, const auto & b) { return a.first > b.first; });
+	std::sort(sceneCandidates.begin(), sceneCandidates.end(), comparePixelLightScoreDesc);
 	static std::vector<size_t> selectedDiffuse;
 	static std::vector<size_t> selectedSpecular;
 	selectedDiffuse.clear();
@@ -486,7 +504,7 @@ void UploadRoomPixelLights(RoomHandle roomIndex) {
 		                               0.f, 1.f);
 		float distToCam = fdist(light.position, camPos);
 		float camWeight = 1.f / (1.f + distToCam / 600.f);
-		float score = pixelLightStrength(light) * roomAtten * (0.35f + 0.65f * camWeight);
+		float score = g_framePixelLightStrengths[i] * roomAtten * (0.35f + 0.65f * camWeight);
 		if(i < g_frameDiffuseLightCount) {
 			diffuseCandidates.emplace_back(score, i);
 		} else {
