@@ -229,6 +229,7 @@ public:
 	 * submitted frame finished.
 	 */
 	void deferRelease(std::function<void()> release);
+	void flushDeferredReleases();
 
 	// VR, see VRGraphicsVulkan.cpp
 
@@ -559,8 +560,8 @@ private:
 	                  bool vignette);
 	//! Compose a 2-layer multiview scene directly into an OpenXR 2-layer eye swapchain image in one pass
 	bool composeSceneToDirectMultiview(ImageTarget & scene, VkImage targetImage, bool hasFdm);
-	//! Compose a stereo scene directly into two per-eye OpenXR swapchain images (eliminating m_stereoOutput)
-	bool composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0, VkImage eye1);
+	//! Compose a stereo scene directly into two per-eye OpenXR swapchain images (or layers of a 2-layer image)
+	bool composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0, VkImage eye1, bool multiviewTarget = false);
 	//! Execute Subpass 1 (in-pass color grading from transient GMEM input attachment) of StereoPassDirectGrading
 	bool runDirectGradingSubpass();
 
@@ -673,6 +674,7 @@ private:
 	uint32_t m_activeStereoSubpassCount = 0;
 	std::map<StereoRenderPassKey, VkRenderPass> m_stereoRenderPasses;
 	VkRenderPass m_stereoComposeRenderPasses[2] = {}; //!< 0 = no FDM, 1 = with FDM
+	bool m_stereoComposeRenderPassFailed[2] = {};
 	std::map<StereoFramebufferKey, VkFramebuffer> m_stereoFramebuffers;
 	Vec2i m_sceneSize;
 	ImageTarget m_sceneColor;

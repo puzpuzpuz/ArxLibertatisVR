@@ -672,8 +672,9 @@ void VulkanRenderer::releaseRuntimeImageViews(const std::vector<VkImage> & image
 	if(m_device) {
 		submitCommands();
 		vkDeviceWaitIdle(m_device);
-		// Destroy any cached framebuffers referencing runtime views before destroying the views
+		// Destroy any cached or deferred framebuffers referencing runtime views before destroying the views
 		releaseStereoFramebuffers(false);
+		flushDeferredReleases();
 	}
 	for(VkImage image : images) {
 		auto it = m_runtimeImageViews.find(image);
@@ -707,6 +708,7 @@ void VulkanRenderer::clearRuntimeImageViews() {
 		submitCommands();
 		vkDeviceWaitIdle(m_device);
 		releaseStereoFramebuffers(false);
+		flushDeferredReleases();
 		for(const auto & entry : m_runtimeImageViews) {
 			for(VkImageView view : entry.second.layerViews) {
 				if(view) {
@@ -994,6 +996,9 @@ VkRenderPass VulkanRenderer::getStereoComposeRenderPass(bool hasFdm) {
 	if(m_stereoComposeRenderPasses[slot]) {
 		return m_stereoComposeRenderPasses[slot];
 	}
+	if(m_stereoComposeRenderPassFailed[slot]) {
+		return VK_NULL_HANDLE;
+	}
 
 	const uint32_t viewMask = 0x3u;
 	VkAttachmentDescription2 attachments[2] = {};
@@ -1055,6 +1060,7 @@ VkRenderPass VulkanRenderer::getStereoComposeRenderPass(bool hasFdm) {
 	VkRenderPass renderPass = VK_NULL_HANDLE;
 	if(m_createRenderPass2(m_device, &info, nullptr, &renderPass) != VK_SUCCESS) {
 		LogError << "Failed to create Vulkan stereo compose VkRenderPass2 (fdm " << hasFdm << ')';
+		m_stereoComposeRenderPassFailed[slot] = true;
 		return VK_NULL_HANDLE;
 	}
 
@@ -1134,6 +1140,9 @@ void VulkanRenderer::releaseStereoFramebuffers(bool defer) {
 }
 
 void VulkanRenderer::releaseStereoRenderPasses() {
+
+	m_stereoComposeRenderPassFailed[0] = false;
+	m_stereoComposeRenderPassFailed[1] = false;
 
 	if(!m_device) {
 		m_stereoRenderPasses.clear();
@@ -1399,8 +1408,16 @@ bool VulkanRenderer::runDirectGradingSubpass() {
 bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage targetImage, bool hasFdm) {
 
 	arx_assert(scene.layers == 2);
-	if(!m_createRenderPass2 || !m_blitMultiviewVertexShader || !m_blitArrayPixelShader || !targetImage) {
+	if(!targetImage) {
 		return false;
+	}
+
+	if(!m_createRenderPass2 || !m_blitMultiviewVertexShader || !m_blitArrayPixelShader) {
+		if(hasFdm) {
+			return false;
+		}
+		// Fallback when VkRenderPass2 or multiview blit shaders are unavailable: draw each layer via dynamic rendering
+		return composeSceneToDirectEyes(scene, targetImage, targetImage, true);
 	}
 
 	beginFrame();
@@ -1459,7 +1476,8 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 	return drawn;
 }
 
-bool VulkanRenderer::composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0, VkImage eye1) {
+bool VulkanRenderer::composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0, VkImage eye1,
+                                              bool multiviewTarget) {
 
 	if(!eye0 || !eye1) {
 		return false;
@@ -1484,7 +1502,7 @@ bool VulkanRenderer::composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0,
 	VkCommandBuffer commands = m_frames[m_frameIndex].commands;
 	VkImage targets[2] = { eye0, eye1 };
 	for(uint32_t eye = 0; eye < 2; eye++) {
-		VkImageView targetView = getRuntimeImageView(targets[eye], 0);
+		VkImageView targetView = getRuntimeImageView(targets[eye], multiviewTarget ? eye : 0u);
 		if(!targetView) {
 			invalidateBoundState();
 			return false;
@@ -1554,11 +1572,20 @@ bool VulkanRenderer::finishStereoScene() {
 
 	flushPendingClear(TargetScene);
 
+	if(!m_scenePassStarted) {
+		beginRendering();
+	}
+	bool sceneRendered = m_scenePassStarted;
+
 	// Resolves the multisampled scene, see beginRendering()
 	endRendering();
 	m_inScene = false;
 	m_pendingClear[TargetScene] = PendingClear();
 	invalidateBoundState();
+
+	if(!sceneRendered) {
+		return false;
+	}
 
 	ImageTarget & scene = m_sceneResolved.image ? m_sceneResolved : m_sceneColor;
 

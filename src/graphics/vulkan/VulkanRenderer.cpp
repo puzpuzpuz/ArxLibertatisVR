@@ -325,6 +325,7 @@ VulkanRenderer::~VulkanRenderer() {
 		vkDeviceWaitIdle(m_device);
 
 		releaseSizeDependentResources();
+		flushDeferredReleases();
 		releaseSwapchain();
 		clearRuntimeImageViews();
 		clearSamplers();
@@ -336,11 +337,8 @@ VulkanRenderer::~VulkanRenderer() {
 				destroyUploadBatch(batch);
 			}
 			frame.uploads.clear();
-			for(std::function<void()> & release : frame.releases) {
-				release();
-			}
-			frame.releases.clear();
 		}
+		flushDeferredReleases();
 		for(UploadBatch & batch : m_upload.spare) {
 			destroyUploadBatch(batch);
 		}
@@ -1036,6 +1034,19 @@ bool VulkanRenderer::createSwapchain() {
 			releaseSizeDependentResources();
 		}
 		clearRuntimeImageViews();
+		vkDeviceWaitIdle(m_device);
+		flushDeferredReleases();
+		releaseStereoFramebuffers(false);
+		for(const auto & entry : m_pipelines) {
+			vkDestroyPipeline(m_device, entry.second, nullptr);
+		}
+		m_pipelines.clear();
+		for(const auto & entry : m_postPipelines) {
+			vkDestroyPipeline(m_device, entry.second, nullptr);
+		}
+		m_postPipelines.clear();
+		releaseStereoRenderPasses();
+		invalidateBoundState();
 		m_colorFormat = format.format;
 		if(hadTargets) {
 			createSizeDependentResources();
@@ -1513,6 +1524,17 @@ void VulkanRenderer::deferRelease(std::function<void()> release) {
 
 }
 
+void VulkanRenderer::flushDeferredReleases() {
+
+	for(Frame & frame : m_frames) {
+		for(std::function<void()> & release : frame.releases) {
+			release();
+		}
+		frame.releases.clear();
+	}
+
+}
+
 void VulkanRenderer::beginFrame() {
 
 	if(m_frameActive) {
@@ -1741,7 +1763,6 @@ void VulkanRenderer::beginRendering() {
 	if(m_inScene) {
 		// The scene must stay a single pass: resuming it would discard the multisampled color and clear the depth
 		arx_assert(!m_scenePassStarted);
-		m_scenePassStarted = true;
 	}
 
 	// Multiview stereo scene uses VkRenderPass2 (correlatedViewMasks + optional direct-to-swapchain & XR_FB_foveation)
@@ -1836,6 +1857,7 @@ void VulkanRenderer::beginRendering() {
 		m_activeStereoRenderPass = renderPass;
 		m_activeStereoSubpass = 0;
 		m_activeStereoSubpassCount = (m_scenePassMode == StereoPassDirectGrading) ? 2u : 1u;
+		m_scenePassStarted = true;
 		m_renderingActive = true;
 		return;
 	}
@@ -1948,6 +1970,9 @@ void VulkanRenderer::beginRendering() {
 
 	m_cmdBeginRendering(m_frames[m_frameIndex].commands, &info);
 
+	if(m_inScene) {
+		m_scenePassStarted = true;
+	}
 	m_renderingActive = true;
 
 }
@@ -2205,6 +2230,9 @@ void VulkanRenderer::Clear(BufferFlags bufferFlags, Color clearColor, float clea
 	}
 
 	beginRendering();
+	if(!m_renderingActive) {
+		return;
+	}
 
 	Color4f color(clearColor);
 
