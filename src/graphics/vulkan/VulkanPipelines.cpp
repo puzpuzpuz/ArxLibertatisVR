@@ -1202,8 +1202,12 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	constantsKey.psConstants = m_psConstants.buffer;
 	constantsKey.lightConstants = m_lights.buffer;
 
-	bool constantsSetChanged = false;
-	if(!m_boundConstantsSet || !(constantsKey == m_boundConstantsKey)) {
+	// Resolve both sets before updating the tracked state: if either lookup fails, nothing was bound for this draw
+	// and the tracked state must keep describing what the command buffer actually holds
+
+	bool constantsSetChanged = (!m_boundConstantsSet || !(constantsKey == m_boundConstantsKey));
+	VkDescriptorSet constantsSet = m_boundConstantsSet;
+	if(constantsSetChanged) {
 		Frame & frame = m_frames[m_frameIndex];
 		VkDescriptorSet set = VK_NULL_HANDLE;
 		for(const FrameConstantsSet & cached : frame.constantsSets) {
@@ -1239,20 +1243,25 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 
 			frame.constantsSets.push_back({ constantsKey, set });
 		}
-		m_boundConstantsSet = set;
-		m_boundConstantsKey = constantsKey;
-		constantsSetChanged = true;
+		constantsSet = set;
 	}
 
-	bool materialSetChanged = false;
-	if(!m_boundMaterialSet || !(materialKey == m_boundMaterialKey)) {
-		VkDescriptorSet set = getMaterialDescriptorSet(materialKey);
-		if(!set) {
+	bool materialSetChanged = (!m_boundMaterialSet || !(materialKey == m_boundMaterialKey));
+	VkDescriptorSet materialSet = m_boundMaterialSet;
+	if(materialSetChanged) {
+		materialSet = getMaterialDescriptorSet(materialKey);
+		if(!materialSet) {
 			return false;
 		}
-		m_boundMaterialSet = set;
+	}
+
+	if(constantsSetChanged) {
+		m_boundConstantsSet = constantsSet;
+		m_boundConstantsKey = constantsKey;
+	}
+	if(materialSetChanged) {
+		m_boundMaterialSet = materialSet;
 		m_boundMaterialKey = materialKey;
-		materialSetChanged = true;
 	}
 
 	// Dynamic offsets in the order of the Set 0 bindings
@@ -1262,8 +1271,13 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 		m_boundConstantOffsets[1] = uint32_t(m_psConstants.offset);
 		m_boundConstantOffsets[2] = uint32_t(m_lights.offset);
 		if(materialSetChanged) {
-			vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 1, 1,
-			                        &m_boundMaterialSet, 0, nullptr);
+			// Bind Set 1 together with Set 0 (first eye's offsets) instead of alone: if Set 0 was last bound with an
+			// incompatible layout (post-processing passes), drawViews() binding Set 0 after Set 1 would disturb Set 1.
+			// Once Set 0 is bound with m_pipelineLayout, the per-eye Set 0 rebinds in drawViews() leave Set 1 intact.
+			const VkDescriptorSet sets[2] = { m_boundConstantsSet, m_boundMaterialSet };
+			const uint32_t offsets[3] = { m_stereoVSOffsets[0], m_boundConstantOffsets[1], m_boundConstantOffsets[2] };
+			vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 2, sets,
+			                        uint32_t(std::size(offsets)), offsets);
 		}
 	} else {
 		bool bindSet0 = constantsSetChanged || m_boundConstantOffsets[0] != uint32_t(m_vsConstants.offset)
