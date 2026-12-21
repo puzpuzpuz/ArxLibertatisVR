@@ -75,6 +75,10 @@ public:
 	
 	virtual Vertex * lock(BufferFlags flags = 0, size_t offset = 0, size_t count = size_t(-1)) = 0;
 	virtual void unlock() = 0;
+	//! True if the pointer returned by lock() points to readable CPU memory (safe to compare before writing)
+	virtual bool isReadableOnLock() const { return false; }
+	//! Unlock without invalidating the GPU copy when the caller verified no vertex data changed
+	virtual void unlockUnchanged() { unlock(); }
 	
 	virtual void draw(Renderer::Primitive primitive, size_t count, size_t offset = 0) const = 0;
 	virtual void drawIndexed(Renderer::Primitive primitive, size_t count, size_t offset, const unsigned short * indices, size_t nbindices) const = 0;
