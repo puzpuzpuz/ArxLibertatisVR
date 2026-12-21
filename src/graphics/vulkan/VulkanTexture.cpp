@@ -23,6 +23,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "graphics/Math.h"
@@ -348,7 +349,35 @@ struct ParsedKtxAstc {
 	bool hasAlpha = false;
 	VkDeviceSize totalBytes = 0;
 	std::vector<KtxMipSlice> slices;
+	std::string albedoId; //!< See KtxAlbedoIdKey, empty if the file has none
 };
+
+/*!
+ * Key of the KTX metadata entry that scripts/optimize-quest3-textures.py writes with the same value into a texture and
+ * the relief map baked from it, to recognize relief maps that belong to another version of the texture
+ */
+constexpr std::string_view KtxAlbedoIdKey = "ArxAlbedoId";
+
+//! Find a string in the key-value data of a KTX file: 32-bit size, key, NUL, value (with NUL), padding to 4 bytes
+std::string_view findKtxValue(std::string_view data, std::string_view key) {
+
+	while(data.size() >= 4) {
+		size_t size = readU32LE(data.data());
+		data.remove_prefix(4);
+		if(size > data.size()) {
+			break;
+		}
+		std::string_view entry = data.substr(0, size);
+		size_t separator = entry.find('\0');
+		if(separator != std::string_view::npos && entry.substr(0, separator) == key) {
+			std::string_view value = entry.substr(separator + 1);
+			return value.substr(0, value.find('\0'));
+		}
+		data.remove_prefix(std::min(size + ((4 - (size & 3u)) & 3u), data.size()));
+	}
+
+	return {};
+}
 
 bool parseKtx1Astc(const res::path & filename, uint32_t maxDim, bool wantMipmaps, ParsedKtxAstc & out) {
 
@@ -407,6 +436,7 @@ bool parseKtx1Astc(const res::path & filename, uint32_t maxDim, bool wantMipmaps
 		LogError << "Truncated KTX key-value data in " << filename;
 		return false;
 	}
+	out.albedoId = findKtxValue(std::string_view(out.buffer).substr(64, bytesOfKeyValueData), KtxAlbedoIdKey);
 	size_t offset = 64 + size_t(bytesOfKeyValueData);
 
 	uint32_t fileLevels = std::max(numberOfMipmapLevels, uint32_t(1));
@@ -575,6 +605,7 @@ bool VulkanTexture::loadCompressed(const res::path & filename) {
 	m_textureComponents = components;
 	m_textureSize = m_size;
 	m_textureLevels = ktx.levels;
+	m_albedoId = ktx.albedoId;
 
 	static bool loggedFirstASTC = false;
 	if(!loggedFirstASTC) {
@@ -595,11 +626,24 @@ bool VulkanTexture::loadCompressedRelief(const res::path & filename) {
 
 	ParsedKtxAstc ktx;
 	if(!parseKtx1Astc(filename, m_renderer->maxImageDimension2D(), true, ktx)) {
+		LogWarning << "Failed to load pre-baked ASTC relief map " << filename << ", falling back to GPU generation";
+		return false;
+	}
+
+	if(ktx.albedoId.empty() || ktx.albedoId != m_albedoId) {
+		// A texture pack can replace the texture but not the relief map of another pack
+		static bool loggedFirstMismatch = false;
+		if(!loggedFirstMismatch) {
+			loggedFirstMismatch = true;
+			LogWarning << "Pre-baked ASTC relief map " << filename << " was made for another version of "
+			           << getFileName() << ", falling back to GPU generation (only logged once)";
+		}
 		return false;
 	}
 
 	VkComponentMapping components = {};
 	if(!uploadKtx1Astc(m_renderer, filename, ktx, m_relief, m_reliefAllocation, m_reliefView, components)) {
+		LogWarning << "Failed to load pre-baked ASTC relief map " << filename << ", falling back to GPU generation";
 		return false;
 	}
 
@@ -622,15 +666,13 @@ void VulkanTexture::updateReliefMap() {
 		return;
 	}
 
-	if(m_renderer->supportsASTC() && !getFileName().empty()) {
+	// Relief maps are only baked for .ktx textures, one next to an uncompressed texture was made for another one
+	if(getFileName().ext() == ".ktx") {
 		res::path reliefPath = getFileName();
-		reliefPath.set_ext(".relief.ktx");
-		if(g_resources->getFile(reliefPath) != nullptr) {
-			if(loadCompressedRelief(reliefPath)) {
-				return;
-			}
-			LogWarning << "Failed to load pre-baked ASTC relief map " << reliefPath
-			           << ", falling back to GPU generation";
+		// Not set_ext(), which only allows a single dot
+		reliefPath.remove_ext().append(".relief.ktx");
+		if(g_resources->getFile(reliefPath) != nullptr && loadCompressedRelief(reliefPath)) {
+			return;
 		}
 	}
 

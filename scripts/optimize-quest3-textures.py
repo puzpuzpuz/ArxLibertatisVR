@@ -18,6 +18,7 @@ automatically:
 
 import argparse
 import concurrent.futures
+import hashlib
 import io
 import math
 import os
@@ -36,6 +37,10 @@ KTX1_MAGIC = bytes([0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 
 
 GL_RGB = 0x1907
 GL_RGBA = 0x1908
+
+# KTX metadata key with the same value in a texture and the relief map baked from it: the engine ignores relief maps
+# of another version of the texture, see VulkanTexture::loadCompressedRelief()
+KTX_ALBEDO_ID_KEY = "ArxAlbedoId"
 
 ASTC_GL_FORMATS = {
     "4x4":   (0x93B0, 4, 4),
@@ -131,6 +136,7 @@ def collect_inputs(inputs: list[str]) -> tuple[dict[str, tuple[str, str, str]], 
     """
     textures: dict[str, tuple[str, str, str, int]] = {}
     other_files: dict[str, tuple[str, str]] = {}
+    relief_inputs: dict[str, int] = {}
 
     for input_idx, inp in enumerate(inputs):
         p = Path(inp)
@@ -144,6 +150,7 @@ def collect_inputs(inputs: list[str]) -> tuple[dict[str, tuple[str, str, str]], 
                         continue
                     if rel.endswith(".relief.ktx"):
                         other_files[rel] = (f"zip:{p}", info.filename)
+                        relief_inputs[rel] = input_idx
                         continue
                     ext = os.path.splitext(rel)[1]
                     if ext in TEXTURE_EXT_PRIORITY:
@@ -165,6 +172,7 @@ def collect_inputs(inputs: list[str]) -> tuple[dict[str, tuple[str, str, str]], 
                         continue
                     if rel.endswith(".relief.ktx"):
                         other_files[rel] = (f"file:{full}", "")
+                        relief_inputs[rel] = input_idx
                         continue
                     ext = os.path.splitext(rel)[1]
                     if ext in TEXTURE_EXT_PRIORITY:
@@ -177,6 +185,12 @@ def collect_inputs(inputs: list[str]) -> tuple[dict[str, tuple[str, str, str]], 
                         other_files[rel] = (f"file:{full}", "")
         else:
             raise FileNotFoundError(f"Input not found (expected directory or .zip): {inp}")
+
+    # A relief map from an earlier input does not match a texture overridden by a later one
+    for rel, relief_idx in relief_inputs.items():
+        albedo = textures.get(rel[:-len(".relief.ktx")])
+        if albedo is not None and albedo[3] > relief_idx:
+            del other_files[rel]
 
     clean_textures = {k: (v[0], v[1], v[2]) for k, v in textures.items()}
     return clean_textures, other_files
@@ -328,8 +342,11 @@ def generate_mipmaps(base: Image.Image, has_alpha: bool) -> list[Image.Image]:
     return mips
 
 
-def write_ktx1(path: Path, width: int, height: int, gl_internal_fmt: int, gl_base_fmt: int, mip_blobs: list[bytes]) -> None:
+def write_ktx1(path: Path, width: int, height: int, gl_internal_fmt: int, gl_base_fmt: int, mip_blobs: list[bytes],
+               albedo_id: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    entry = KTX_ALBEDO_ID_KEY.encode("ascii") + b"\x00" + albedo_id.encode("ascii") + b"\x00"
+    key_values = struct.pack("<I", len(entry)) + entry + b"\x00" * ((4 - (len(entry) & 3)) & 3)
     header = KTX1_MAGIC + struct.pack(
         "<13I",
         0x04030201,       # endianness
@@ -344,10 +361,11 @@ def write_ktx1(path: Path, width: int, height: int, gl_internal_fmt: int, gl_bas
         0,                # numberOfArrayElements
         1,                # numberOfFaces
         len(mip_blobs),   # numberOfMipmapLevels
-        0,                # bytesOfKeyValueData
+        len(key_values),  # bytesOfKeyValueData
     )
     with open(path, "wb") as f:
         f.write(header)
+        f.write(key_values)
         for blob in mip_blobs:
             f.write(struct.pack("<I", len(blob)))
             f.write(blob)
@@ -525,8 +543,10 @@ def convert_one(
         gl_internal_fmt, mip_blobs = encode_astc_mips(
             mips, has_alpha, block_str, astcenc_bin, quality, rel_stem, td, "m"
         )
+        albedo_id = hashlib.sha256(b"".join(mip_blobs)).hexdigest()[:16]
         out_path = out_dir / f"{rel_stem}.ktx"
-        write_ktx1(out_path, w, h, gl_internal_fmt, gl_base_fmt, mip_blobs)
+        write_ktx1(out_path, w, h, gl_internal_fmt, gl_base_fmt, mip_blobs, albedo_id)
+        relief_path = out_dir / f"{rel_stem}.relief.ktx"
 
         is_3d_tex = rel_stem.startswith("graph/obj3d/") and not is_ui_icon(rel_stem)
         if relief_maps and is_3d_tex and len(mips) > 1:
@@ -536,11 +556,13 @@ def convert_one(
             relief_fmt, relief_blobs = encode_astc_mips(
                 relief_mips, False, relief_block, astcenc_bin, quality, f"{rel_stem}.relief", td, "r"
             )
-            relief_path = out_dir / f"{rel_stem}.relief.ktx"
-            write_ktx1(relief_path, rw, rh, relief_fmt, GL_RGB, relief_blobs)
+            write_ktx1(relief_path, rw, rh, relief_fmt, GL_RGB, relief_blobs, albedo_id)
             relief_disk = relief_path.stat().st_size
             relief_raw_vram = int(rw * rh * 4 * 4 / 3)
             relief_astc_vram = sum(len(b) for b in relief_blobs)
+        else:
+            # Not the one of an earlier run into the same output directory
+            relief_path.unlink(missing_ok=True)
 
     raw_vram = int(orig_w * orig_h * 4 * 4 / 3)
     astc_vram = sum(len(b) for b in mip_blobs)
@@ -595,6 +617,9 @@ def main() -> int:
                 dest = out_dir / f"{rel_stem}.ktx"
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(reader.read_bytes(src, inner))
+                if f"{rel_stem}.relief.ktx" not in other_files:
+                    # Not the one of an earlier run into the same output directory
+                    (out_dir / f"{rel_stem}.relief.ktx").unlink(missing_ok=True)
                 copied_ktx += 1
             elif args.only_3d and not rel_stem.startswith("graph/obj3d/"):
                 dest = out_dir / f"{rel_stem}{ext}"
@@ -608,7 +633,7 @@ def main() -> int:
                 dest.write_bytes(reader.read_bytes(src, inner))
                 copied_raw += 1
             else:
-                # Drop any stale sidecar relief map from an earlier input when re-converting this texture
+                # The relief map is baked again with the texture
                 other_files.pop(f"{rel_stem}.relief.ktx", None)
                 to_convert.append((rel_stem, src, inner, ext))
 
