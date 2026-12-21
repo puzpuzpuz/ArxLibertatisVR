@@ -177,6 +177,7 @@ struct PipelineState {
 	uint8_t stereoPassMode = 0; //!< 0 = dynamic rendering, 1..3 = VkRenderPass2 StereoPassMode
 	bool foveated = false; //!< Stereo VkRenderPass2 has an FDM attachment
 	bool preserveAlpha = false; //!< Mask out alpha writes so scene alpha acts as a bloom exclusion mask
+	bool clearAlpha = false; //!< Output alpha 0 instead, with the full write mask (see prepareDraw())
 
 	uint64_t key() const {
 		return uint64_t(vertexType) | (uint64_t(topology) << 2) | (uint64_t(blendSrc) << 5)
@@ -186,7 +187,7 @@ struct PipelineState {
 		       | (uint64_t(premultipliedAlpha) << 27) | (uint64_t(stencilMark) << 28)
 		       | (uint64_t(shaderVariant) << 29) | (uint64_t(multiview) << 31)
 		       | (uint64_t(stereoPassMode) << 32) | (uint64_t(foveated) << 34)
-		       | (uint64_t(preserveAlpha) << 35);
+		       | (uint64_t(preserveAlpha) << 35) | (uint64_t(clearAlpha) << 36);
 	}
 
 	static PipelineState fromKey(uint64_t key) {
@@ -210,6 +211,7 @@ struct PipelineState {
 		state.stereoPassMode = uint8_t((key >> 32) & 3);
 		state.foveated = ((key >> 34) & 1) != 0;
 		state.preserveAlpha = ((key >> 35) & 1) != 0;
+		state.clearAlpha = ((key >> 36) & 1) != 0;
 		return state;
 	}
 
@@ -612,6 +614,13 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 		default: stages[1].module = state.sampleShading ? m_pixelShaderSampleShading : m_pixelShader; break;
 	}
 	stages[1].pName = "psMain";
+	// clearAlpha in D3D11Shaders.h
+	const VkBool32 clearAlpha = VK_TRUE;
+	const VkSpecializationMapEntry clearAlphaEntry = { 0, 0, sizeof(clearAlpha) };
+	const VkSpecializationInfo specialization = { 1, &clearAlphaEntry, sizeof(clearAlpha), &clearAlpha };
+	if(state.clearAlpha) {
+		stages[1].pSpecializationInfo = &specialization;
+	}
 
 	VkVertexInputBindingDescription binding = {};
 	binding.binding = 0;
@@ -973,7 +982,16 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 
 	state.premultipliedAlpha = m_premultipliedAlpha && !m_inScene;
 	state.stencilMark = stencilMark;
-	state.preserveAlpha = m_inScene && m_sceneMobileBloom && !m_sceneEffectsExcluded;
+	if(m_inScene && m_sceneMobileBloom && !m_sceneEffectsExcluded) {
+		/*
+		 * The scene alpha is the bloom mask, 0 for everything but the held book. A draw that masks color channels and
+		 * writes depth turns off LRZ writes on Adreno until the next clear, so only leave alpha out of the write mask
+		 * where its value is needed: blending (no LRZ writes either) and alpha to coverage (off by default on Quest).
+		 */
+		bool blending = (blendSrc != BlendOne || blendDst != BlendZero);
+		state.preserveAlpha = blending || state.alphaToCoverage;
+		state.clearAlpha = !state.preserveAlpha;
+	}
 	state.multiview = multiview;
 	if(m_inScene && m_activeStereoRenderPass != VK_NULL_HANDLE) {
 		state.stereoPassMode = uint8_t(m_scenePassMode);
