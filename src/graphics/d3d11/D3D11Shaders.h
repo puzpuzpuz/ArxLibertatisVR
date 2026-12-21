@@ -293,8 +293,6 @@ void pixelLighting(float3 position, float3 normal, float3 view, int diffuseCount
 	diffuse = half3_t(0, 0, 0);
 	specular = half3_t(0, 0, 0);
 	half3_t halfNormal = half3_t(normal);
-	half3_t halfView = half3_t(view);
-	half_t halfExp = half_t(exponent);
 	[loop] for(int i = 0; i < count; i++) {
 		float4 a = lights[i * 2];
 		float4 b = lights[i * 2 + 1];
@@ -305,8 +303,8 @@ void pixelLighting(float3 position, float3 normal, float3 view, int diffuseCount
 		}
 		float invDist = rsqrt(max(distance2, 1e-8));
 		float distance = distance2 * invDist;
-		half3_t direction = half3_t(toLight * invDist);
-		half_t cosAngle = dot(halfNormal, direction);
+		float3 direction = toLight * invDist;
+		half_t cosAngle = dot(halfNormal, half3_t(direction));
 		if(cosAngle <= half_t(0)) {
 			continue;
 		}
@@ -318,11 +316,13 @@ void pixelLighting(float3 position, float3 normal, float3 view, int diffuseCount
 			diffuse += lightColor * (cosAngle * falloff);
 		}
 		if(exponent > 0) {
-			half3_t h = direction + halfView;
-			half_t hLen2 = dot(h, h);
-			half_t cosHalf = (hLen2 > half_t(1e-4)) ? saturate(dot(halfNormal, h * rsqrt(hLen2))) : half_t(0);
-			if(cosHalf > half_t(0)) {
-				specular += lightColor * (pow(cosHalf, halfExp) * falloff);
+			// Full precision for the highlight shape: in FP16 the steps of cosHalf near 1 raised to exponents up
+			// to 128 (glass, water, crystal) show up as bands
+			float3 h = direction + view;
+			float hLen2 = dot(h, h);
+			float cosHalf = (hLen2 > 1e-8) ? saturate(dot(normal, h * rsqrt(hLen2))) : 0;
+			if(cosHalf > 0) {
+				specular += lightColor * half_t(pow(cosHalf, exponent) * falloff);
 			}
 		}
 	}

@@ -283,8 +283,10 @@ size_t g_frameDiffuseLightCount = 0;
 std::vector<Renderer::PixelLight> g_scenePixelLights;
 RoomHandle g_lastUploadedLightRoom;
 
-float pixelLightBrightness(const Renderer::PixelLight & light) {
-	return (light.color.r * 0.299f + light.color.g * 0.587f + light.color.b * 0.114f) * light.intensity;
+// Ranking strength of a light. Not its color: background lights like torches randomize their color every frame
+// (see TreatBackgroundDynlights()), which would swap lights around the cap from one frame to the next.
+float pixelLightStrength(const Renderer::PixelLight & light) {
+	return light.intensity;
 }
 
 void selectCappedPixelLights(std::vector<std::pair<float, size_t>> & diffuseCandidates,
@@ -404,7 +406,7 @@ void UploadPixelLights() {
 		float dist = fdist(light.position, camPos);
 		float effDist = std::max(dist - light.fallStart, 0.f);
 		float atten = 1.f / (1.f + effDist / std::max(light.fallEnd, 100.f));
-		float score = pixelLightBrightness(light) * atten;
+		float score = pixelLightStrength(light) * atten;
 		sceneCandidates.emplace_back(score, i);
 	}
 	std::sort(sceneCandidates.begin(), sceneCandidates.end(),
@@ -484,7 +486,7 @@ void UploadRoomPixelLights(RoomHandle roomIndex) {
 		                               0.f, 1.f);
 		float distToCam = fdist(light.position, camPos);
 		float camWeight = 1.f / (1.f + distToCam / 600.f);
-		float score = pixelLightBrightness(light) * roomAtten * (0.35f + 0.65f * camWeight);
+		float score = pixelLightStrength(light) * roomAtten * (0.35f + 0.65f * camWeight);
 		if(i < g_frameDiffuseLightCount) {
 			diffuseCandidates.emplace_back(score, i);
 		} else {
