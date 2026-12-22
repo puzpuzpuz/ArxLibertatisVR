@@ -673,6 +673,18 @@ void UploadShadowLights() {
 
 }
 
+float getDynamicShadowStrength(const Vec3f & pos) {
+	float result = 0.f;
+	for(const ShadowLightState & state : g_shadowLightStates) {
+		const Renderer::ShadowLight & light = state.data;
+		float falloff = (light.fallEnd - fdist(light.position, pos)) / std::max(light.fallEnd - light.fallStart, 1.f);
+		float brightness = (light.color.r * 0.299f + light.color.g * 0.587f + light.color.b * 0.114f) * light.intensity;
+		float fade = state.fade * state.fade * (3.f - 2.f * state.fade);
+		result = std::max(result, fade * glm::clamp(brightness * glm::clamp(falloff, 0.f, 1.f) * 4.f, 0.f, 1.f));
+	}
+	return result;
+}
+
 void ClearShadowLights() {
 	g_shadowLightStates.clear();
 	if(GRenderer) {

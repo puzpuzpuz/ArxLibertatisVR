@@ -31,11 +31,12 @@
 #include "graphics/particle/ParticleTextures.h"
 #include "platform/profiler/Profiler.h"
 #include "scene/Interactive.h"
+#include "scene/Light.h"
 #include "scene/Tiles.h"
 
 static std::vector<TexturedVertex> g_shadowBatch;
 
-static void addShadowBlob(const Entity & entity, Vec3f pos, float scale, bool isGroup) {
+static void addShadowBlob(const Entity & entity, Vec3f pos, float scale, bool isGroup, float factor) {
 	
 	EERIEPOLY * ep = CheckInPoly(pos);
 	if(!ep) {
@@ -47,6 +48,7 @@ static void addShadowBlob(const Entity & entity, Vec3f pos, float scale, bool is
 	
 	float strength = (isGroup ? 0.8f : 0.5f) - glm::abs(pos.y - in.y) * 0.002f;
 	strength = isGroup ? (strength * scale - entity.invisibility) : (strength - entity.invisibility) * scale;
+	strength *= factor;
 	if(strength <= 0.f) {
 		return;
 	}
@@ -99,13 +101,20 @@ void ARXDRAW_DrawInterShadows() {
 			continue;
 		}
 		
+		// Objects lit by a light with dynamic shadows do not need another one
+		float factor = 1.f - getDynamicShadowStrength(entity.pos);
+		if(factor < 0.02f) {
+			continue;
+		}
+
 		if(entity.obj->grouplist.size() > 1) {
 			for(const VertexGroup & group : entity.obj->grouplist) {
-				addShadowBlob(entity, entity.obj->vertexWorldPositions[group.origin].v, group.m_blobShadowSize, true);
+				Vec3f pos = entity.obj->vertexWorldPositions[group.origin].v;
+				addShadowBlob(entity, pos, group.m_blobShadowSize, true, factor);
 			}
 		} else {
 			for(const EERIE_VERTEX & vertex : entity.obj->vertexWorldPositions | boost::adaptors::strided(9)) {
-				addShadowBlob(entity, vertex.v, entity.scale, false);
+				addShadowBlob(entity, vertex.v, entity.scale, false, factor);
 			}
 		}
 		

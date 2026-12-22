@@ -1439,6 +1439,8 @@ static void BackgroundRenderOpaque(RoomHandle roomIndex, bool alphaCutout) {
 		#ifdef __ANDROID__
 		if(!uploadedRoomLights) {
 			UploadRoomPixelLights(roomIndex);
+			GRenderer->setWorldBounds(room.hasBounds ? &room.boundsMin : nullptr,
+			                          room.hasBounds ? &room.boundsMax : nullptr);
 			uploadedRoomLights = true;
 		}
 		#endif
@@ -1673,11 +1675,12 @@ void ARX_SCENE_Render() {
 		}
 		#ifdef __ANDROID__
 		RestoreScenePixelLights();
+		GRenderer->setWorldBounds(nullptr, nullptr);
 		#endif
 	}
 	
-	// Dynamic shadows replace the blob shadows
-	if(!player.m_improve && GRenderer->getShadowLightLimit() == 0) {
+	// Dynamic shadows replace the blob shadows, or fade them where both are drawn, see ARXDRAW_DrawInterShadows()
+	if(!player.m_improve && (GRenderer->getShadowLightLimit() == 0 || GRenderer->keepsBlobShadows())) {
 		ARXDRAW_DrawInterShadows();
 	}
 	

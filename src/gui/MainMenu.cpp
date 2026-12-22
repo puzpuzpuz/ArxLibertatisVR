@@ -1405,7 +1405,7 @@ private:
 			m_ambientOcclusionCycleText->setEnabled(direct3D);
 		}
 		if(m_shadowsCycleText) {
-			m_shadowsCycleText->setEnabled(direct3D);
+			m_shadowsCycleText->setEnabled(direct3D || vulkan);
 		}
 		if(m_normalMapsCycleText) {
 			m_normalMapsCycleText->setEnabled(direct3D || vulkan);

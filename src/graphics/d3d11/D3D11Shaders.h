@@ -1599,6 +1599,118 @@ float2 parallaxMobile(float2 uv0, float2 offset, float2 dx0, float2 dy0) {
 
 )HLSL" // MSVC limits the length of a single string literal
 R"HLSL(
+/*
+ * Dynamic shadows of the Vulkan renderer, made for standalone headsets: the world shader samples the cube maps itself
+ * instead of a pass over the stored depth of the scene like psShadow(). There are only one or two lights, and all
+ * faces of a cube map are drawn at once with multiview.
+ */
+#ifdef SHADOW_PASS
+[[vk::push_constant]] struct ShadowCubeConstants {
+	float4 light; // xyz = position, w = squared distance from the light up to which model triangles are ignored
+	float4 depth; // x, y = depth of a distance z along the axis of a face: x + y / z
+} shadowCube;
+
+struct ShadowCubeOutput {
+	float4 position : SV_Position;
+	float3 offset : TEXCOORD0; // From the light
+};
+
+ShadowCubeOutput vsShadowCube(float3 position : POSITION, uint face : SV_ViewID) {
+	// The face orientations of Direct3D and Vulkan cube maps, see shadowFaceTransform() in D3D11Renderer.cpp
+	static const float3 right[6] = {
+		float3(0, 0, -1), float3(0, 0, 1), float3(1, 0, 0), float3(1, 0, 0), float3(1, 0, 0), float3(-1, 0, 0)
+	};
+	static const float3 up[6] = {
+		float3(0, 1, 0), float3(0, 1, 0), float3(0, 0, -1), float3(0, 0, 1), float3(0, 1, 0), float3(0, 1, 0)
+	};
+	static const float3 forward[6] = {
+		float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1)
+	};
+	ShadowCubeOutput o;
+	o.offset = position - shadowCube.light.xyz;
+	float z = dot(o.offset, forward[face]);
+	float2 xy = float2(dot(o.offset, right[face]), dot(o.offset, up[face]));
+	o.position = float4(xy, z * shadowCube.depth.x + shadowCube.depth.y, z);
+	return o;
+}
+
+// Only for models around the light
+void psShadowCube(ShadowCubeOutput input) {
+	if(dot(input.offset, input.offset) < shadowCube.light.w) {
+		discard;
+	}
+}
+#endif
+
+#ifdef WORLD_SHADOWS
+[[vk::binding(0, 2)]] cbuffer WorldShadowConstants : register(b10) {
+	float4 worldShadowParams; // x = light count, y = size of a shadow map texel at distance 1
+	// Per light: position + 1 if baked, brightness + fall end + 1 / (fall end - fall start),
+	// axis and cosine of the cone around the models, depth factors (see ShadowCubeConstants) + world cube + model cube
+	float4 worldShadowLights[8];
+};
+[[vk::binding(1, 2)]] TextureCubeArray<float> worldShadowMaps : register(t8);
+[[vk::binding(2, 2)]] SamplerComparisonState worldShadowSampler : register(s8);
+
+// How much of the light reaches a point: two bilinear comparisons, on the diagonal of about 3x3 texels.
+// Four of them cost up to 0.4 ms more per frame on Quest 3.
+float worldShadowVisibility(float3 offset, float3 diagonal, float cube, float depth) {
+	float a = worldShadowMaps.SampleCmpLevelZero(worldShadowSampler, float4(offset + diagonal, cube), depth);
+	float b = worldShadowMaps.SampleCmpLevelZero(worldShadowSampler, float4(offset - diagonal, cube), depth);
+	return (a + b) * 0.5;
+}
+
+// Factor for the light at a surface, see psShadow(). Most pixels are not behind a model and sample nothing.
+half_t worldShadow(float3 position, float3 normal, half3_t lighting) {
+	float total = max(dot(float3(lighting), float3(0.299, 0.587, 0.114)), 0.02);
+	float removed = 0;
+	int count = int(worldShadowParams.x);
+	[loop] for(int i = 0; i < count; i++) {
+		float4 a = worldShadowLights[i * 4];
+		float4 b = worldShadowLights[i * 4 + 1];
+		float3 toLight = a.xyz - position;
+		float distance2 = dot(toLight, toLight);
+		if(distance2 >= b.y * b.y) {
+			continue;
+		}
+		float invDist = rsqrt(max(distance2, 1e-8));
+		float3 direction = toLight * invDist;
+		float light = b.x * dot(normal, direction) * saturate((b.y - distance2 * invDist) * b.z);
+		float4 c = worldShadowLights[i * 4 + 2];
+		bool baked = a.w > 0;
+		bool models = dot(direction, c.xyz) > c.w;
+		// Shadows darker by less than about 1% are not visible
+		if(light < total * 0.01 || (baked && !models)) {
+			continue;
+		}
+		float4 d = worldShadowLights[i * 4 + 3];
+		// Move the point off the surface and towards the light by about the size of a texel, against self-shadowing
+		float3 offset = -toLight;
+		float3 axes = abs(offset);
+		float texel = max(axes.x, max(axes.y, axes.z)) * worldShadowParams.y;
+		offset += normal * (texel * 1.5) + direction * texel;
+		axes = abs(offset);
+		float depth = d.x + d.y / max(axes.x, max(axes.y, axes.z));
+		float3 tangent = normalize(cross(direction, (abs(direction.y) < 0.9) ? float3(0, 1, 0) : float3(1, 0, 0)));
+		float3 diagonal = (tangent + cross(direction, tangent)) * (texel * 0.7);
+		float visible = 1;
+		[branch] if(models) {
+			visible = worldShadowVisibility(offset, diagonal, d.w, depth);
+		}
+		// Baked lights only lose the light that models block where the world does not already block it
+		float occlusion = 1 - visible;
+		[branch] if(baked ? (visible < 1) : (visible > 0)) {
+			float world = worldShadowVisibility(offset, diagonal, d.z, depth);
+			occlusion = baked ? occlusion * world : 1 - visible * world;
+		}
+		removed += light * occlusion;
+	}
+	return half_t(max(1 - removed / total, 1 - ShadowMaximum));
+}
+#endif
+
+)HLSL"
+R"HLSL(
 #ifdef SIMPLE_SHADER
 #ifdef NO_ALPHA_TEST
 [earlydepthstencil]
@@ -1736,6 +1848,9 @@ PSOutput psMain(PSInput input) {
 	// The vertex color holds the static lighting
 	float normalLength = dot(input.normal, input.normal);
 	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
+	#ifdef WORLD_SHADOWS
+	float3 flatNormal = normal;
+	#endif
 	bool relief = normalLength > 0.01 && stages[0].w != 0;
 
 	float viewDist2 = dot(input.view, input.view);
@@ -1831,6 +1946,12 @@ PSOutput psMain(PSInput input) {
 		specular *= half_t(specularParams.x);
 		color.rgb = saturate(color.rgb + dynamicLight);
 	}
+
+	#ifdef WORLD_SHADOWS
+	[branch] if(normalLength > 0.01) {
+		color.rgb *= worldShadow(input.world, flatNormal, color.rgb);
+	}
+	#endif
 
 	half4_t texel0 = half4_t(1, 1, 1, 1);
 	[branch] if(stages[0].z != 0) {

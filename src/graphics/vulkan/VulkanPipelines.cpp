@@ -59,6 +59,7 @@
 #include "psSimple.h"
 #include "psCutout.h"
 #include "psWorldRelief.h"
+#include "psWorldReliefShadow.h"
 #include "psModel.h"
 #include "psMainSampleShading.h"
 #include "vsBlit.h"
@@ -160,7 +161,8 @@ enum ShaderVariant : unsigned {
 	ShaderSimple = 1,
 	ShaderCutout = 2,
 	ShaderWorldRelief = 3,
-	ShaderModel = 4
+	ShaderModel = 4,
+	ShaderWorldReliefShadow = 5
 };
 
 struct PipelineState {
@@ -319,6 +321,8 @@ bool VulkanRenderer::createPipelineResources() {
 	m_pixelShaderWorldRelief = createShaderModule(m_device, spirv_psWorldRelief, sizeof(spirv_psWorldRelief),
 	                                              "psWorldRelief");
 	m_pixelShaderModel = createShaderModule(m_device, spirv_psModel, sizeof(spirv_psModel), "psModel");
+	m_pixelShaderWorldReliefShadow = createShaderModule(m_device, spirv_psWorldReliefShadow,
+	                                                    sizeof(spirv_psWorldReliefShadow), "psWorldReliefShadow");
 	if(!m_vertexShaders[VertexTL] || !m_vertexShaders[VertexWorld] || !m_vertexShaders[VertexWorld3]
 	   || !m_vertexShadersSimple[VertexTL] || !m_vertexShadersSimple[VertexWorld] || !m_vertexShaderWorldRelief
 	   || !m_pixelShader || !m_pixelShaderSimple || !m_pixelShaderCutout || !m_pixelShaderWorldRelief
@@ -390,9 +394,14 @@ bool VulkanRenderer::createPipelineResources() {
 		}
 	}
 
-	const VkDescriptorSetLayout setLayouts[2] = { m_constantsSetLayout, m_materialSetLayout };
+	// Set 2: shadow maps, optional
+	if(!m_pixelShaderWorldReliefShadow || !createShadowResources()) {
+		releaseShadowResources();
+	}
+
+	const VkDescriptorSetLayout setLayouts[3] = { m_constantsSetLayout, m_materialSetLayout, m_shadowSetLayout };
 	VkPipelineLayoutCreateInfo layout = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-	layout.setLayoutCount = uint32_t(std::size(setLayouts));
+	layout.setLayoutCount = m_shadowSetLayout ? 3 : 2;
 	layout.pSetLayouts = setLayouts;
 	if(vkCreatePipelineLayout(m_device, &layout, nullptr, &m_pipelineLayout) != VK_SUCCESS) {
 		LogError << "Failed to create the Vulkan pipeline layout";
@@ -526,6 +535,7 @@ void VulkanRenderer::releasePipelineResources() {
 	m_blitPixelShader = VK_NULL_HANDLE;
 
 	clearMaterialDescriptors();
+	releaseShadowResources();
 
 	if(m_whiteTexture) {
 		m_whiteTexture->releaseImage();
@@ -594,6 +604,8 @@ void VulkanRenderer::releasePipelineResources() {
 	m_pixelShaderWorldRelief = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderModel, nullptr);
 	m_pixelShaderModel = VK_NULL_HANDLE;
+	vkDestroyShaderModule(m_device, m_pixelShaderWorldReliefShadow, nullptr);
+	m_pixelShaderWorldReliefShadow = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderSampleShading, nullptr);
 	m_pixelShaderSampleShading = VK_NULL_HANDLE;
 
@@ -615,10 +627,11 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	static const char * const vertexEntries[VertexTypeCount] = { "vsTL", "vsWorld", "vsWorld3" };
 	bool simpleShader = (state.shaderVariant == ShaderSimple || state.shaderVariant == ShaderCutout);
 	arx_assert(!simpleShader || state.vertexType != VertexWorld3);
-	arx_assert(state.shaderVariant != ShaderWorldRelief || state.vertexType == VertexWorld);
+	bool worldRelief = (state.shaderVariant == ShaderWorldRelief || state.shaderVariant == ShaderWorldReliefShadow);
+	arx_assert(!worldRelief || state.vertexType == VertexWorld);
 	arx_assert(state.shaderVariant != ShaderModel || state.vertexType == VertexTL);
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-	if(state.shaderVariant == ShaderWorldRelief) {
+	if(worldRelief) {
 		stages[0].module = state.multiview ? m_vertexShaderWorldReliefMultiview : m_vertexShaderWorldRelief;
 	} else if(state.shaderVariant == ShaderModel) {
 		stages[0].module = state.multiview ? m_vertexShaderModelMultiview : m_vertexShaderModel;
@@ -635,6 +648,7 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 		case ShaderCutout: stages[1].module = m_pixelShaderCutout; break;
 		case ShaderWorldRelief: stages[1].module = m_pixelShaderWorldRelief; break;
 		case ShaderModel: stages[1].module = m_pixelShaderModel; break;
+		case ShaderWorldReliefShadow: stages[1].module = m_pixelShaderWorldReliefShadow; break;
 		default: stages[1].module = state.sampleShading ? m_pixelShaderSampleShading : m_pixelShader; break;
 	}
 	stages[1].pName = "psMain";
@@ -1046,7 +1060,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
 	} else if(useWorldRelief) {
-		state.shaderVariant = ShaderWorldRelief;
+		state.shaderVariant = prepareWorldShadows() ? ShaderWorldReliefShadow : ShaderWorldRelief;
 	} else if(useModel) {
 		state.shaderVariant = ShaderModel;
 	} else {
@@ -1354,6 +1368,14 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 			vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 1, 1,
 			                        &m_boundMaterialSet, 0, nullptr);
 		}
+	}
+
+	// Set 2 stays bound for the rest of the pass, after the others for the same reason as above
+	if(state.shaderVariant == ShaderWorldReliefShadow && !m_shadowSetBound) {
+		uint32_t offset = uint32_t(m_shadowConstants.offset);
+		vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 2, 1, &m_shadowSet, 1,
+		                        &offset);
+		m_shadowSetBound = true;
 	}
 
 	return true;

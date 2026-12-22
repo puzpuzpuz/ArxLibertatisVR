@@ -143,6 +143,15 @@ public:
 	void setSpecular(float strength) override;
 	void setWaterSurface(bool water) override { m_waterSurface = water; }
 	void setModelTessellation(bool enabled) override { m_modelBatch = enabled; }
+	bool supportsShadows() const override { return m_shadowSetLayout != VK_NULL_HANDLE; }
+	void setShadows(int quality) override;
+	size_t getShadowLightLimit() const override { return m_shadowMapLights; }
+	bool keepsBlobShadows() const override { return true; }
+	void setShadowLights(const ShadowLight * lights, size_t count) override;
+	void setShadowOccluders(const Vec3f * vertices, size_t count) override;
+	bool isInShadowLightRange(const Vec3f & center, float radius) const override;
+	void setWorldBounds(const Vec3f * min, const Vec3f * max) override;
+	void addShadowCasters(const Vec3f * vertices, size_t count) override;
 	bool supportsBloom() const override { return true; }
 	void setBloom(float strength) override;
 	bool supportsColorGrading() const override { return true; }
@@ -452,6 +461,7 @@ private:
 	struct Frame {
 		VkCommandPool commandPool = VK_NULL_HANDLE;
 		VkCommandBuffer commands = VK_NULL_HANDLE;
+		VkCommandBuffer shadowCommands = VK_NULL_HANDLE; //!< Submitted before the others, see recordShadowMaps()
 		VkFence fence = VK_NULL_HANDLE;
 		VkSemaphore imageAcquired = VK_NULL_HANDLE;
 		std::vector<std::function<void()>> releases;
@@ -461,8 +471,9 @@ private:
 		std::vector<VkDescriptorPool> descriptorPools;
 		size_t descriptorPool = 0;
 		std::vector<FrameConstantsSet> constantsSets;
-		VkQueryPool timestamps = VK_NULL_HANDLE; //!< Start and end of the command buffer
+		VkQueryPool timestamps = VK_NULL_HANDLE; //!< Start and end of both command buffers
 		bool timed = false; //!< The submitted command buffer wrote both timestamps
+		bool timedShadows = false; //!< The same for the shadow command buffer
 		std::vector<UploadBatch> uploads; //!< Submitted before the command buffer, recycled after its fence
 	};
 
@@ -522,6 +533,22 @@ private:
 	VkDescriptorSet allocateMaterialDescriptorSet(VkDescriptorPool & outPool);
 	VkDescriptorSet getMaterialDescriptorSet(const MaterialDescriptorKey & key);
 	void clearMaterialDescriptors();
+
+	// Dynamic shadows, see VulkanShadows.cpp
+	bool createShadowResources();
+	bool createShadowPipelines();
+	void releaseShadowResources();
+	bool createShadowMaps(size_t lights, uint32_t size);
+	void releaseShadowMaps();
+	//! \return false if the world is drawn without dynamic shadows
+	bool prepareWorldShadows();
+	//! Find the cube maps of each light, new or moved lights get the ones that are not in use
+	void assignShadowSlots(size_t * slots);
+	/*!
+	 * Draw the cube maps for the scene recorded in the current frame
+	 * \return true if the shadow command buffer of the frame must be submitted
+	 */
+	bool recordShadowMaps();
 
 	// Shaders and pipelines, see VulkanPipelines.cpp
 	bool createPipelineResources();
@@ -704,6 +731,7 @@ private:
 	uint32_t m_apiVersion; //!< The Vulkan version used by both the instance and the device
 	bool m_dynamicRenderingExtension; //!< VK_KHR_dynamic_rendering instead of Vulkan 1.3
 	bool m_multiview; //!< Multiview (Vulkan 1.1 core) enabled with >= 2 views
+	uint32_t m_multiviewViews; //!< Maximum number of views, 0 without multiview
 	bool m_fragmentDensityMap; //!< VK_EXT_fragment_density_map enabled on the device
 	bool m_fragmentDensityMapDynamic; //!< VK_EXT_fragment_density_map dynamic density maps enabled
 	bool m_fragmentDensityMapNonSubsampled; //!< VK_EXT_fragment_density_map non-subsampled images enabled
@@ -811,6 +839,7 @@ private:
 	VkShaderModule m_pixelShaderCutout;
 	VkShaderModule m_pixelShaderWorldRelief;
 	VkShaderModule m_pixelShaderModel; //!< Opaque models with relief and highlights, without special materials
+	VkShaderModule m_pixelShaderWorldReliefShadow; //!< Samples the shadow maps
 	VkShaderModule m_pixelShaderSampleShading;
 	VkDescriptorSetLayout m_constantsSetLayout;
 	VkDescriptorSetLayout m_materialSetLayout;
@@ -893,6 +922,49 @@ private:
 	float m_specularStrength;
 	bool m_waterSurface;
 	bool m_modelBatch; //!< Drawing the triangle lists of models, see setModelTessellation()
+
+	// Dynamic shadows: two cube maps for each light, one with the static world and one with the models of the frame
+	static constexpr size_t MaxShadowLights = 2;
+	struct ShadowSlot {
+		Vec3f position = Vec3f(0.f);
+		float fallEnd = 0.f;
+		bool used = false;
+		bool worldValid = false; //!< The cube map with the static world was drawn for this light
+	};
+	struct ShadowChunk {
+		uint32_t start;
+		uint32_t count;
+		Vec3f min;
+		Vec3f max;
+	};
+	struct ShadowCasterBatch {
+		uint32_t start;
+		uint32_t count;
+		Vec3f center;
+		float radius;
+	};
+	VkDescriptorSetLayout m_shadowSetLayout = VK_NULL_HANDLE; //!< Set 2, VK_NULL_HANDLE if not supported
+	VkSampler m_shadowSampler = VK_NULL_HANDLE;
+	VkPipelineLayout m_shadowPipelineLayout = VK_NULL_HANDLE;
+	VkPipeline m_shadowPipelines[2] = {}; //!< Only depth, and without the triangles around the light
+	VkImage m_shadowMaps = VK_NULL_HANDLE;
+	VmaAllocation m_shadowMapsAllocation = VK_NULL_HANDLE;
+	VkImageView m_shadowMapsView = VK_NULL_HANDLE;
+	std::vector<VkImageView> m_shadowCubeViews; //!< The six faces of each cube map
+	size_t m_shadowMapLights = 0; //!< Number of lights the shadow maps were created for, 0 = off
+	uint32_t m_shadowMapSize = 0;
+	ShadowSlot m_shadowSlots[MaxShadowLights];
+	std::vector<ShadowLight> m_shadowLights;
+	VkBuffer m_shadowOccluders = VK_NULL_HANDLE;
+	VmaAllocation m_shadowOccludersAllocation = VK_NULL_HANDLE;
+	std::vector<ShadowChunk> m_shadowChunks;
+	std::vector<Vec3f> m_shadowCasters;
+	std::vector<ShadowCasterBatch> m_shadowCasterBatches;
+	RingAllocation m_shadowConstants; //!< Of the current frame, written at its end
+	VkDescriptorSet m_shadowSet = VK_NULL_HANDLE;
+	uint64_t m_shadowSetFrame = 0;
+	bool m_shadowSetBound = false; //!< In the command buffer of the frame
+	bool m_worldInShadowLightRange = true; //!< See setWorldBounds()
 	bool m_drawingScene; //!< Between beginScene() and endScene(), also without the scene targets
 	float m_effectTime; //!< Seconds, repeating, for the lava
 	std::vector<u8> m_lightData; //!< LightConstants, see setPixelLights()

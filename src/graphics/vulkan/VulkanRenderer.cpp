@@ -178,6 +178,7 @@ VulkanRenderer::VulkanRenderer()
 	, m_apiVersion(0)
 	, m_dynamicRenderingExtension(false)
 	, m_multiview(false)
+	, m_multiviewViews(0)
 	, m_fragmentDensityMap(false)
 	, m_fragmentDensityMapDynamic(false)
 	, m_fragmentDensityMapNonSubsampled(false)
@@ -237,6 +238,7 @@ VulkanRenderer::VulkanRenderer()
 	, m_pixelShaderCutout(VK_NULL_HANDLE)
 	, m_pixelShaderWorldRelief(VK_NULL_HANDLE)
 	, m_pixelShaderModel(VK_NULL_HANDLE)
+	, m_pixelShaderWorldReliefShadow(VK_NULL_HANDLE)
 	, m_pixelShaderSampleShading(VK_NULL_HANDLE)
 	, m_constantsSetLayout(VK_NULL_HANDLE)
 	, m_materialSetLayout(VK_NULL_HANDLE)
@@ -666,6 +668,7 @@ bool VulkanRenderer::selectPhysicalDevice() {
 			m_queueFamily = family;
 			m_dynamicRenderingExtension = !core13;
 			m_multiview = multiview;
+			m_multiviewViews = multiview ? multiviewProperties.maxMultiviewViewCount : 0;
 			m_fragmentDensityMap = fdm;
 			m_fragmentDensityMapDynamic = fdmDynamic;
 			m_fragmentDensityMapNonSubsampled = fdmNonSubsampled;
@@ -810,7 +813,9 @@ bool VulkanRenderer::createFrames() {
 		commands.commandPool = frame.commandPool;
 		commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 		commands.commandBufferCount = 1;
-		if(!checkVk(vkAllocateCommandBuffers(m_device, &commands, &frame.commands), "vkAllocateCommandBuffers")) {
+		if(!checkVk(vkAllocateCommandBuffers(m_device, &commands, &frame.commands), "vkAllocateCommandBuffers")
+		   || !checkVk(vkAllocateCommandBuffers(m_device, &commands, &frame.shadowCommands),
+		               "vkAllocateCommandBuffers")) {
 			return false;
 		}
 
@@ -842,7 +847,7 @@ bool VulkanRenderer::createFrames() {
 			for(Frame & frame : m_frames) {
 				VkQueryPoolCreateInfo queries = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
 				queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
-				queries.queryCount = 2;
+				queries.queryCount = 4;
 				if(!checkVk(vkCreateQueryPool(m_device, &queries, nullptr, &frame.timestamps), "vkCreateQueryPool")) {
 					m_timestampPeriod = 0.0;
 					break;
@@ -1462,6 +1467,7 @@ void VulkanRenderer::beginScene() {
 	}
 
 	m_drawingScene = true;
+	m_worldInShadowLightRange = true;
 
 	{
 		// The lava animation repeats after 20 pi seconds, the frequencies of its waves are multiples of 0.1
@@ -1644,7 +1650,14 @@ void VulkanRenderer::beginFrame() {
 			uint64_t ticks = (timestamps[1] - timestamps[0]) & m_timestampMask;
 			m_stats.gpuMilliseconds += double(ticks) * m_timestampPeriod * 1e-6;
 		}
+		if(frame.timedShadows
+		   && vkGetQueryPoolResults(m_device, frame.timestamps, 2, 2, sizeof(timestamps), timestamps, sizeof(uint64_t),
+		                            VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+			uint64_t ticks = (timestamps[1] - timestamps[0]) & m_timestampMask;
+			m_stats.gpuMilliseconds += double(ticks) * m_timestampPeriod * 1e-6;
+		}
 		frame.timed = false;
+		frame.timedShadows = false;
 	}
 
 	// Uploads submitted with the command buffer, see endFrame()
@@ -1705,7 +1718,8 @@ void VulkanRenderer::endFrame(VkSemaphore wait, VkPipelineStageFlags waitStage, 
 	 * before them, and their staging memory is freed once the frame's fence signals. Waiting for the uploads here
 	 * would also wait for everything submitted before (the queue executes in order), up to a whole frame on the GPU.
 	 */
-	VkCommandBuffer commandBuffers[2];
+	bool shadows = recordShadowMaps();
+	VkCommandBuffer commandBuffers[3];
 	uint32_t commandBufferCount = 0;
 	if(m_upload.recording) {
 		UploadBatch next;
@@ -1726,6 +1740,9 @@ void VulkanRenderer::endFrame(VkSemaphore wait, VkPipelineStageFlags waitStage, 
 			current = std::move(next);
 			m_stats.textureUploads++;
 		}
+	}
+	if(shadows) {
+		commandBuffers[commandBufferCount++] = frame.shadowCommands;
 	}
 	commandBuffers[commandBufferCount++] = frame.commands;
 
@@ -2938,6 +2955,7 @@ void VulkanRenderer::invalidateBoundState() {
 	m_boundDepthBias = 1.f;
 	m_boundConstantsSet = VK_NULL_HANDLE;
 	m_boundMaterialSet = VK_NULL_HANDLE;
+	m_shadowSetBound = false;
 	m_vsConstants = RingAllocation();
 	m_vsConstantsValid = false;
 	m_psConstants = RingAllocation();
