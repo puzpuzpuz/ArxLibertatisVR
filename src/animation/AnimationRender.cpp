@@ -766,7 +766,7 @@ void DrawEERIEInter_Render(EERIE_3DOBJ * eobj, const TransformInfo & t, Entity *
 	int segments = 1;
 	if(level > 0) {
 		updateMeshSmoothing(*eobj);
-		segments = meshSmoothingSegments(level, fdist(t.pos, g_camera->m_pos), eobj->facelist.size());
+		segments = meshSmoothingSegments(level, fdist(t.pos, g_camera->m_pos));
 		// Small objects on the screen do not need many more triangles
 		Vec2f size = io->bbox2D.max - io->bbox2D.min;
 		segments = std::min(segments, meshSmoothingSegmentsForSize(std::max(size.x, size.y)));
@@ -1291,8 +1291,7 @@ static void Cedric_AnimateDrawEntityRender(EERIE_3DOBJ * eobj, const Vec3f & pos
 	int segments = 1;
 	if(smooth) {
 		updateMeshSmoothing(*eobj);
-		float distance = IN_BOOK_DRAW ? 0.f : glm::distance(pos, g_camera->m_pos);
-		segments = meshSmoothingSegments(level, distance, eobj->facelist.size());
+		segments = meshSmoothingSegments(level, IN_BOOK_DRAW ? 0.f : glm::distance(pos, g_camera->m_pos));
 	}
 	
 	Cedric_ApplyLighting(lights, lightsCount, eobj, obj, colorMod, smooth);

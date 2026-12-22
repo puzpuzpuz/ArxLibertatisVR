@@ -27,7 +27,6 @@
 #include "graphics/GraphicsTypes.h"
 #include "graphics/Vertex.h"
 #include "graphics/data/Mesh.h"
-#include "platform/Platform.h"
 #include "scene/Light.h"
 
 //! Edges between faces that meet at a sharper angle than this (cosine of 60 degrees) stay straight
@@ -37,24 +36,7 @@ static const float CreaseCosine = 0.5f;
 static const float SmoothingFullDistance = 1000.f;
 static const float SmoothingEndDistance = 3000.f;
 
-#ifdef __ANDROID__
-/*!
- * Standalone headsets (Quest): models with at least this many faces are detailed enough without splitting them
- *
- * The original models have up to 2094 faces, the high detail replacements for characters around 4000.
- */
-static const size_t DetailedModelFaceCount = 2500;
-#endif
-
-int meshSmoothingSegments(int level, float distance, size_t faceCount) {
-	
-	#ifdef __ANDROID__
-	if(faceCount >= DetailedModelFaceCount) {
-		return 1;
-	}
-	#else
-	ARX_UNUSED(faceCount);
-	#endif
+int meshSmoothingSegments(int level, float distance) {
 	
 	int segments = std::clamp(level, 0, MeshSmoothingMaxSegments - 1) + 1;
 	
