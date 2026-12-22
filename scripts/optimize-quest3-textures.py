@@ -15,7 +15,7 @@ automatically:
   - Optionally pre-bakes 256x256 ASTC .relief.ktx sidecar maps matching psNormalMap for 3D textures
   - Copies non-texture mod assets (e.g. updated .ftl models) into the output directory, keeping models and
     precomputed scenes in game/ where the engine looks for them
-  - Gives .ftl models whose origin vertex was moved a new one at (0,0,0) so that the engine does not shift them
+  - Fixes .ftl models with a moved origin vertex (the engine shifts them) or with weapon hit points at the handle
 """
 
 import argparse
@@ -92,6 +92,8 @@ FTL_VERTEX_POS = struct.Struct("<32x3f")
 FTL_FACE_SIZE = 116  # EERIE_FACE_FTL
 FTL_MAP_SIZE = 256  # Texture_Container_FTL
 FTL_GROUP = struct.Struct("<256s3if")  # EERIE_GROUPLIST_FTL
+FTL_FACE_VERTICES = struct.Struct("<16x3H94x")
+FTL_ACTION = struct.Struct("<256si8x")  # EERIE_ACTIONLIST_FTL
 FTL_MAX_VERTICES = 65535  # Faces store vertex indices as u16
 
 
@@ -260,6 +262,54 @@ class SourceReader:
         self.close()
 
 
+def add_ftl_vertex(data: bytes, position: tuple[float, float, float], neighbor: int) -> tuple[bytes, int]:
+    """Add a vertex that is not used by any face, and moves with the same bones as the vertex neighbor
+
+    Returns the new file and the index of the vertex.
+    """
+    sections = FTL_SECTIONS.unpack_from(data, FTL_SECTIONS_OFFSET)
+    start = sections[0]
+    vertex_count, face_count, map_count, group_count, *other = FTL_3D_HEADER.unpack_from(data, start)
+    if vertex_count >= FTL_MAX_VERTICES:
+        raise ValueError("too many vertices")
+    vertices_end = start + FTL_3D_HEADER.size + vertex_count * FTL_VERTEX_SIZE
+    groups = vertices_end + face_count * FTL_FACE_SIZE + map_count * FTL_MAP_SIZE
+    indices = groups + group_count * FTL_GROUP.size
+
+    group_headers = b""
+    group_indices = b""
+    for i in range(group_count):
+        name, group_origin, count, unused, size = FTL_GROUP.unpack_from(data, groups + i * FTL_GROUP.size)
+        members = struct.unpack_from(f"<{count}i", data, indices)
+        indices += count * 4
+        if neighbor in members:
+            members += (vertex_count,)
+        group_headers += FTL_GROUP.pack(name, group_origin, len(members), unused, size)
+        group_indices += struct.pack(f"<{len(members)}i", *members)
+
+    result = bytearray(data[:vertices_end])
+    result += bytes(FTL_VERTEX_SIZE)
+    FTL_VERTEX_POS.pack_into(result, vertices_end, *position)
+    result += data[vertices_end:groups]
+    result += group_headers + group_indices
+    result += data[indices:]
+    FTL_3D_HEADER.pack_into(result, start, vertex_count + 1, face_count, map_count, group_count, *other)
+    added = len(result) - len(data)
+    FTL_SECTIONS.pack_into(result, FTL_SECTIONS_OFFSET,
+                           *(offset + added if offset > start else offset for offset in sections))
+    return bytes(result), vertex_count
+
+
+def find_ftl_actions(data: bytes) -> int:
+    """Offset of the action points in an .ftl file"""
+    start = FTL_SECTIONS.unpack_from(data, FTL_SECTIONS_OFFSET)[0]
+    vertex_count, face_count, map_count, group_count, _, _, _ = FTL_3D_HEADER.unpack_from(data, start)
+    groups = start + FTL_3D_HEADER.size + vertex_count * FTL_VERTEX_SIZE + face_count * FTL_FACE_SIZE
+    groups += map_count * FTL_MAP_SIZE
+    index_count = sum(FTL_GROUP.unpack_from(data, groups + i * FTL_GROUP.size)[2] for i in range(group_count))
+    return groups + group_count * FTL_GROUP.size + index_count * 4
+
+
 def fix_ftl_origin(data: bytes) -> bytes:
     """Add an origin vertex at (0,0,0) to a model whose origin vertex is somewhere else
 
@@ -269,45 +319,77 @@ def fix_ftl_origin(data: bytes) -> bytes:
 
     Returns the same object if there is nothing to fix.
     """
+    start = FTL_SECTIONS.unpack_from(data, FTL_SECTIONS_OFFSET)[0]
+    origin = FTL_3D_HEADER.unpack_from(data, start)[6]
+    position = FTL_VERTEX_POS.unpack_from(data, start + FTL_3D_HEADER.size + origin * FTL_VERTEX_SIZE)
+    if position == (0.0, 0.0, 0.0):
+        return data
+    data, vertex = add_ftl_vertex(data, (0.0, 0.0, 0.0), origin)
+    result = bytearray(data)
+    struct.pack_into("<i", result, start + 6 * 4, vertex)
+    return bytes(result)
+
+
+def fix_ftl_hit_points(data: bytes) -> bytes:
+    """Move hit points of weapons that are behind the grip to the head of the weapon
+
+    The game looks for something to hit around the hit_* points of a weapon (see ARX_EQUIPMENT_Strike_Check()). They are
+    between the grip (primary_attach) and the tip for all weapons of the game. Edited models can have them at the end of
+    the handle, so that the weapon only hits what is close to the hand.
+
+    Returns the same object if there is nothing to fix.
+    """
+    start = FTL_SECTIONS.unpack_from(data, FTL_SECTIONS_OFFSET)[0]
+    vertex_count, face_count, _, _, action_count, _, _ = FTL_3D_HEADER.unpack_from(data, start)
+    vertices = start + FTL_3D_HEADER.size
+    faces = vertices + vertex_count * FTL_VERTEX_SIZE
+    actions = find_ftl_actions(data)
+
+    def read_vertex(index: int) -> tuple[float, float, float]:
+        return FTL_VERTEX_POS.unpack_from(data, vertices + index * FTL_VERTEX_SIZE)
+
+    points = []
+    grip = None
+    for i in range(action_count):
+        name, index = FTL_ACTION.unpack_from(data, actions + i * FTL_ACTION.size)
+        name = name.split(b"\0", 1)[0].lower()
+        if name == b"primary_attach":
+            grip = index
+        elif name.startswith(b"hit_"):
+            points.append((i, index))
+    if grip is None or not points or not face_count:
+        return data
+
+    grip_position = read_vertex(grip)
+    used = {index for face in FTL_FACE_VERTICES.iter_unpack(data[faces:faces + face_count * FTL_FACE_SIZE])
+            for index in face}
+    mesh = [read_vertex(index) for index in sorted(used)]
+    tip = max(mesh, key=lambda position: math.dist(position, grip_position))
+    axis = [a - b for a, b in zip(tip, grip_position)]
+
+    def along(position: tuple[float, float, float]) -> float:
+        """0 at the grip, 1 at the tip"""
+        return sum((a - b) * c for a, b, c in zip(position, grip_position, axis)) / sum(c * c for c in axis)
+
+    wrong = [(i, index) for i, index in points if along(read_vertex(index)) < 0]
+    if not wrong:
+        return data
+
+    head = [position for position in mesh if along(position) > 0.5]
+    center = tuple((min(values) + max(values)) / 2 for values in zip(*head))
+    data, vertex = add_ftl_vertex(data, center, grip)
+    actions = find_ftl_actions(data)
+    result = bytearray(data)
+    for i, _ in wrong:
+        struct.pack_into("<i", result, actions + i * FTL_ACTION.size + 256, vertex)
+    return bytes(result)
+
+
+def fix_ftl(data: bytes) -> bytes:
+    """Fix mistakes in edited models, returns the same object if there are none"""
     if data[:3] != b"FTL":
         return data  # Compressed like the files of the original game
-    sections = FTL_SECTIONS.unpack_from(data, FTL_SECTIONS_OFFSET)
-    start = sections[0]
-    vertex_count, face_count, map_count, group_count, action_count, selection_count, origin = \
-        FTL_3D_HEADER.unpack_from(data, start)
-    vertices = start + FTL_3D_HEADER.size
-    if not 0 <= origin < vertex_count < FTL_MAX_VERTICES:
-        return data
-    if FTL_VERTEX_POS.unpack_from(data, vertices + origin * FTL_VERTEX_SIZE) == (0.0, 0.0, 0.0):
-        return data
-
-    vertices_end = vertices + vertex_count * FTL_VERTEX_SIZE
-    groups = vertices_end + face_count * FTL_FACE_SIZE + map_count * FTL_MAP_SIZE
-    indices = groups + group_count * FTL_GROUP.size
-
-    # The new vertex has to move with the same bones as the old one
-    group_headers = b""
-    group_indices = b""
-    for i in range(group_count):
-        name, group_origin, count, unused, size = FTL_GROUP.unpack_from(data, groups + i * FTL_GROUP.size)
-        members = struct.unpack_from(f"<{count}i", data, indices)
-        indices += count * 4
-        if origin in members:
-            members += (vertex_count,)
-        group_headers += FTL_GROUP.pack(name, group_origin, len(members), unused, size)
-        group_indices += struct.pack(f"<{len(members)}i", *members)
-
-    result = bytearray(data[:vertices_end])
-    result += bytes(FTL_VERTEX_SIZE)
-    result += data[vertices_end:groups]
-    result += group_headers + group_indices
-    result += data[indices:]
-    struct.pack_into("<7i", result, start, vertex_count + 1, face_count, map_count, group_count, action_count,
-                     selection_count, vertex_count)
-    added = len(result) - len(data)
-    FTL_SECTIONS.pack_into(result, FTL_SECTIONS_OFFSET,
-                           *(offset + added if offset > start else offset for offset in sections))
-    return bytes(result)
+    return fix_ftl_hit_points(fix_ftl_origin(data))
 
 
 def bleed_rgb_into_transparent(rgb: Image.Image, alpha: Image.Image, passes: int = 3) -> Image.Image:
@@ -725,8 +807,8 @@ def main() -> int:
             data = reader.read_bytes(src, inner)
             if rel.endswith(".ftl"):
                 try:
-                    fixed = fix_ftl_origin(data)
-                except struct.error:
+                    fixed = fix_ftl(data)
+                except (struct.error, ValueError):
                     fixed = data
                     print(f"  Warning: could not read {rel}, copied as it is")
                 if fixed is not data:
@@ -790,7 +872,7 @@ def main() -> int:
         print(f"  Copied raw (UI/FX)     : {copied_raw}")
     print(f"  Copied non-textures    : {len(other_files)}")
     if fixed_models:
-        print(f"  Fixed model origins    : {fixed_models}")
+        print(f"  Fixed models           : {fixed_models}")
     print(f"  Disk size (textures)   : {total_src_disk / 1e6:.1f} MB -> {total_out_disk / 1e6:.1f} MB ({total_src_disk / max(total_out_disk, 1):.1f}x)")
     print(f"  GPU VRAM (with mips)   : {total_raw_vram / 1e6:.1f} MB -> {total_astc_vram / 1e6:.1f} MB ({total_raw_vram / max(total_astc_vram, 1):.1f}x)")
     if relief_count:
