@@ -15,6 +15,7 @@ automatically:
   - Optionally pre-bakes 256x256 ASTC .relief.ktx sidecar maps matching psNormalMap for 3D textures
   - Copies non-texture mod assets (e.g. updated .ftl models) into the output directory, keeping models and
     precomputed scenes in game/ where the engine looks for them
+  - Gives .ftl models whose origin vertex was moved a new one at (0,0,0) so that the engine does not shift them
 """
 
 import argparse
@@ -81,6 +82,17 @@ NO_COLOR_KEY_PREFIXES = (
 
 # Only loaded from below game/ (see ARX_FTL_Load() and FastSceneLoad()), all other assets from below graph/ or misc/
 GAME_DIR_EXTS = (".ftl", ".fts")
+
+# Structures in src/graphics/data/FTLFormat.h
+FTL_SECTIONS = struct.Struct("<6i")  # ARX_FTL_SECONDARY_HEADER
+FTL_SECTIONS_OFFSET = 8 + 512  # After ARX_FTL_PRIMARY_HEADER and the checksum
+FTL_3D_HEADER = struct.Struct("<7i256x")  # ARX_FTL_3D_DATA_HEADER
+FTL_VERTEX_SIZE = 56  # EERIE_OLD_VERTEX
+FTL_VERTEX_POS = struct.Struct("<32x3f")
+FTL_FACE_SIZE = 116  # EERIE_FACE_FTL
+FTL_MAP_SIZE = 256  # Texture_Container_FTL
+FTL_GROUP = struct.Struct("<256s3if")  # EERIE_GROUPLIST_FTL
+FTL_MAX_VERTICES = 65535  # Faces store vertex indices as u16
 
 
 def is_ui_icon(rel_stem: str) -> bool:
@@ -246,6 +258,56 @@ class SourceReader:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+def fix_ftl_origin(data: bytes) -> bytes:
+    """Add an origin vertex at (0,0,0) to a model whose origin vertex is somewhere else
+
+    All models of the game have their origin vertex at (0,0,0). For others the engine moves the whole model until it is
+    there (see EERIE_OBJECT_CenterObjectCoordinates()): items lying in the world are then drawn beside their position or
+    sink into the ground. This happens when a mesh is edited without paying attention to the origin vertex.
+
+    Returns the same object if there is nothing to fix.
+    """
+    if data[:3] != b"FTL":
+        return data  # Compressed like the files of the original game
+    sections = FTL_SECTIONS.unpack_from(data, FTL_SECTIONS_OFFSET)
+    start = sections[0]
+    vertex_count, face_count, map_count, group_count, action_count, selection_count, origin = \
+        FTL_3D_HEADER.unpack_from(data, start)
+    vertices = start + FTL_3D_HEADER.size
+    if not 0 <= origin < vertex_count < FTL_MAX_VERTICES:
+        return data
+    if FTL_VERTEX_POS.unpack_from(data, vertices + origin * FTL_VERTEX_SIZE) == (0.0, 0.0, 0.0):
+        return data
+
+    vertices_end = vertices + vertex_count * FTL_VERTEX_SIZE
+    groups = vertices_end + face_count * FTL_FACE_SIZE + map_count * FTL_MAP_SIZE
+    indices = groups + group_count * FTL_GROUP.size
+
+    # The new vertex has to move with the same bones as the old one
+    group_headers = b""
+    group_indices = b""
+    for i in range(group_count):
+        name, group_origin, count, unused, size = FTL_GROUP.unpack_from(data, groups + i * FTL_GROUP.size)
+        members = struct.unpack_from(f"<{count}i", data, indices)
+        indices += count * 4
+        if origin in members:
+            members += (vertex_count,)
+        group_headers += FTL_GROUP.pack(name, group_origin, len(members), unused, size)
+        group_indices += struct.pack(f"<{len(members)}i", *members)
+
+    result = bytearray(data[:vertices_end])
+    result += bytes(FTL_VERTEX_SIZE)
+    result += data[vertices_end:groups]
+    result += group_headers + group_indices
+    result += data[indices:]
+    struct.pack_into("<7i", result, start, vertex_count + 1, face_count, map_count, group_count, action_count,
+                     selection_count, vertex_count)
+    added = len(result) - len(data)
+    FTL_SECTIONS.pack_into(result, FTL_SECTIONS_OFFSET,
+                           *(offset + added if offset > start else offset for offset in sections))
+    return bytes(result)
 
 
 def bleed_rgb_into_transparent(rgb: Image.Image, alpha: Image.Image, passes: int = 3) -> Image.Image:
@@ -656,10 +718,21 @@ def main() -> int:
                 to_convert.append((rel_stem, src, inner, ext))
 
         # Copy non-texture assets (e.g. .ftl models and pre-existing .relief.ktx sidecars)
+        fixed_models = 0
         for rel, (src, inner) in sorted(other_files.items()):
             dest = out_dir / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(reader.read_bytes(src, inner))
+            data = reader.read_bytes(src, inner)
+            if rel.endswith(".ftl"):
+                try:
+                    fixed = fix_ftl_origin(data)
+                except struct.error:
+                    fixed = data
+                    print(f"  Warning: could not read {rel}, copied as it is")
+                if fixed is not data:
+                    data = fixed
+                    fixed_models += 1
+            dest.write_bytes(data)
 
         total_src_disk = 0
         total_out_disk = 0
@@ -716,6 +789,8 @@ def main() -> int:
     if copied_raw:
         print(f"  Copied raw (UI/FX)     : {copied_raw}")
     print(f"  Copied non-textures    : {len(other_files)}")
+    if fixed_models:
+        print(f"  Fixed model origins    : {fixed_models}")
     print(f"  Disk size (textures)   : {total_src_disk / 1e6:.1f} MB -> {total_out_disk / 1e6:.1f} MB ({total_src_disk / max(total_out_disk, 1):.1f}x)")
     print(f"  GPU VRAM (with mips)   : {total_raw_vram / 1e6:.1f} MB -> {total_astc_vram / 1e6:.1f} MB ({total_raw_vram / max(total_astc_vram, 1):.1f}x)")
     if relief_count:
