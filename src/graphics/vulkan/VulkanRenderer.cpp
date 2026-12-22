@@ -1487,7 +1487,7 @@ void VulkanRenderer::beginScene() {
 		// The window is not multisampled in VR, the stereo scene is
 		samples = VK_SAMPLE_COUNT_1_BIT;
 		if(config.video.antialiasing) {
-			// 2x on request (config.vr.msaaSamples): 4x costs about 4 ms per frame on Quest 3
+			// 2x on request (config.vr.msaaSamples): 4x costs about 1 ms more per frame on Quest 3
 			bool twoSamples = (config.vr.msaaSamples <= 2 && (m_stereoSampleCounts & VK_SAMPLE_COUNT_2_BIT));
 			samples = twoSamples ? VK_SAMPLE_COUNT_2_BIT : m_stereoSamples;
 		}
