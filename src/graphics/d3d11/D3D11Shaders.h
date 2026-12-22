@@ -176,11 +176,13 @@ struct PSOutput {
 
 #ifdef MULTIVIEW
 #define VS_VIEW_PARAM , uint viewIndex : SV_ViewID
+#define VS_VIEW_ARG , viewIndex
 #define VS_TRANSFORM vsViews[viewIndex].transform
 #define VS_CAMERA vsViews[viewIndex].camera
 #define VS_MODEL_TO_WORLD vsViews[viewIndex].modelToWorld
 #else
 #define VS_VIEW_PARAM
+#define VS_VIEW_ARG
 #define VS_TRANSFORM transform
 #define VS_CAMERA camera
 #define VS_MODEL_TO_WORLD modelToWorld
@@ -216,6 +218,17 @@ VSOutput vsWorld(float3 position : POSITION, half4_t color : COLOR, float2 uv : 
 	o.world = position;
 	o.normal = normal;
 	o.view = VS_CAMERA.xyz - position;
+	return o;
+}
+
+VSOutput vsTL(float4 position : POSITION, half4_t color : COLOR, float2 uv : TEXCOORD0,
+              float3 normal : NORMAL VS_VIEW_PARAM) {
+	float4 world = mul(VS_MODEL_TO_WORLD, position);
+	world.xyz /= world.w;
+	VSOutput o = vsWorld(world.xyz, color, uv, normal VS_VIEW_ARG);
+	float4 clip = mul(VS_TRANSFORM, position);
+	o.position = float4(clip.xy, (clip.z + clip.w) * 0.5, clip.w);
+	o.fog = clip.w;
 	return o;
 }
 #else
@@ -1607,6 +1620,106 @@ PSOutput psMain(PSInput input) {
 		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
 	}
 	PSOutput o;
+	o.color = OUTPUT_COLOR(color);
+	return o;
+}
+#elif defined(MODEL_SHADER)
+/*
+ * Opaque models without armor, crystal or other special materials. They are lit per vertex: this adds the highlights,
+ * and the relief changes that lighting by how much more or less light the bumped surface gets than the flat one (see
+ * modelReliefLighting()), with a single loop over the lights for both
+ */
+[earlydepthstencil]
+PSOutput psMain(PSInput input) {
+
+	half4_t color = input.color;
+	half4_t texel0 = half4_t(texture0.Sample(sampler0, input.uv0));
+	half4_t reliefData = half4_t(reliefMap.Sample(sampler0, input.uv0)); // White without a relief map
+
+	float2 dx0 = ddx(input.uv0), dy0 = ddy(input.uv0);
+	float3 worldDx = ddx(input.world), worldDy = ddy(input.world);
+
+	float normalLength = dot(input.normal, input.normal);
+	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
+	float3 bumped = normal;
+	bool relief = normalLength > 0.01 && stages[0].w != 0;
+	[branch] if(relief) {
+		// Tangent frame from screen-space derivatives
+		float3 dp2perp = cross(worldDy, normal);
+		float3 dp1perp = cross(normal, worldDx);
+		float3 gradU = dp2perp * dx0.x + dp1perp * dy0.x;
+		float3 gradV = dp2perp * dx0.y + dp1perp * dy0.y;
+		float scale = rsqrt(max(max(dot(gradU, gradU), dot(gradV, gradV)), 1e-20));
+		float2 slope = (float2(reliefData.rg) * 2 - 1) * reliefParams.x;
+		float3 n = normalize(normal - (gradU * slope.x + gradV * slope.y) * scale);
+		if(all(isfinite(n))) {
+			bumped = n;
+		}
+	}
+
+	bool shiny = specularParams.x > 0;
+	half3_t specular = half3_t(0, 0, 0);
+	[branch] if(normalLength > 0.01 && (relief || shiny)) {
+
+		float3 view = input.view * rsqrt(max(dot(input.view, input.view), 1e-8));
+		float normalView = dot(bumped, view);
+		float exponent = specularParams.y;
+		// See pixelLighting()
+		float minCosHalf2 = exp2(-24 / max(exponent, 1));
+
+		half_t flatLight = half_t(0);
+		half_t bumpedLight = half_t(0);
+		int count = lightCount.z;
+		[loop] for(int i = 0; i < count; i++) {
+			float4 a = lights[i * 2];
+			float3 toLight = a.xyz - input.world;
+			float distance2 = dot(toLight, toLight);
+			if(distance2 >= a.w * a.w) {
+				continue;
+			}
+			float4 b = lights[i * 2 + 1];
+			float invDist = rsqrt(max(distance2, 1e-8));
+			half3_t lightColor = half3_t(b.rgb) * half_t(saturate((a.w - distance2 * invDist) * b.w));
+			half_t intensity = dot(lightColor, half3_t(0.333, 0.333, 0.333));
+			float cosAngle = dot(bumped, toLight) * invDist;
+			flatLight += intensity * half_t(saturate(dot(normal, toLight) * invDist));
+			bumpedLight += intensity * half_t(saturate(cosAngle));
+			if(shiny && cosAngle > 0) {
+				float normalHalf = cosAngle + normalView;
+				float halfLength2 = 2 + 2 * dot(toLight, view) * invDist;
+				if(normalHalf > 0 && halfLength2 > 1e-6 && normalHalf * normalHalf > minCosHalf2 * halfLength2) {
+					float cosHalf2 = saturate(normalHalf * normalHalf / halfLength2);
+					specular += lightColor * half_t(pow(cosHalf2, exponent * 0.5));
+				}
+			}
+		}
+		specular *= half_t((exponent + 8) / 32 * specularParams.x);
+
+		if(relief) {
+			const half_t ambient = half_t(0.15);
+			color.rgb *= clamp((bumpedLight + ambient) / (flatLight + ambient), half_t(0.6), half_t(1.6));
+			// The hollows are darker
+			color.rgb *= half_t(1) - saturate((half_t(0.5) - reliefData.b) * half_t(2)) * half_t(0.5 * reliefParams.z);
+		}
+	}
+
+	if(stages[0].z != 0) {
+		color = combine(stages[0], color, texel0);
+	}
+
+	// Metals tint the highlights with their color, darker parts of other surfaces are less shiny
+	half_t luminance = dot(texel0.rgb, half3_t(0.299, 0.587, 0.114));
+	half3_t tint = lerp(saturate(luminance * half_t(2)).xxx, texel0.rgb * half_t(1.5), half_t(specularParams.z));
+	color.rgb = saturate(color.rgb + specular * tint);
+
+	if(fogParams.z != 0) {
+		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
+		half3_t fogRgb = half3_t(fogColor.rgb);
+		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
+	}
+
+	PSOutput o;
+	color.rgb = dither(color.rgb, input.position.xy);
 	o.color = OUTPUT_COLOR(color);
 	return o;
 }

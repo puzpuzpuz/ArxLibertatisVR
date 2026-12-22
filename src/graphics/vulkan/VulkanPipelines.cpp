@@ -53,10 +53,13 @@
 #include "vsTLSimpleMultiview.h"
 #include "vsWorldSimpleMultiview.h"
 #include "vsWorldReliefMultiview.h"
+#include "vsModel.h"
+#include "vsModelMultiview.h"
 #include "psMain.h"
 #include "psSimple.h"
 #include "psCutout.h"
 #include "psWorldRelief.h"
+#include "psModel.h"
 #include "psMainSampleShading.h"
 #include "vsBlit.h"
 #include "psBlit.h"
@@ -92,6 +95,9 @@ const size_t MaxPixelLights = 128;
 
 // Normal map slope at full strength, the generated slope is the brightness change per texel
 const float NormalMapSlopeScale = 6.f;
+
+// Models are small and seen up close in VR: their relief is stronger than the world's
+const float ModelReliefScale = 2.f;
 
 // Parallax depth at full strength, relative to the texture size
 const float ParallaxDepthScale = 0.05f;
@@ -153,7 +159,8 @@ enum ShaderVariant : unsigned {
 	ShaderFull = 0,
 	ShaderSimple = 1,
 	ShaderCutout = 2,
-	ShaderWorldRelief = 3
+	ShaderWorldRelief = 3,
+	ShaderModel = 4
 };
 
 struct PipelineState {
@@ -185,9 +192,10 @@ struct PipelineState {
 		       | (uint64_t(cull) << 15) | (uint64_t(depthTest) << 16) | (uint64_t(depthWrite) << 17)
 		       | (uint64_t(depthBias) << 18) | (uint64_t(wireframe) << 19) | (uint64_t(samples) << 20)
 		       | (uint64_t(premultipliedAlpha) << 27) | (uint64_t(stencilMark) << 28)
-		       | (uint64_t(shaderVariant) << 29) | (uint64_t(multiview) << 31)
+		       | (uint64_t(shaderVariant & 3) << 29) | (uint64_t(multiview) << 31)
 		       | (uint64_t(stereoPassMode) << 32) | (uint64_t(foveated) << 34)
-		       | (uint64_t(preserveAlpha) << 35) | (uint64_t(clearAlpha) << 36);
+		       | (uint64_t(preserveAlpha) << 35) | (uint64_t(clearAlpha) << 36)
+		       | (uint64_t(shaderVariant >> 2) << 37);
 	}
 
 	static PipelineState fromKey(uint64_t key) {
@@ -206,7 +214,7 @@ struct PipelineState {
 		state.samples = VkSampleCountFlagBits((key >> 20) & 127);
 		state.premultipliedAlpha = ((key >> 27) & 1) != 0;
 		state.stencilMark = ((key >> 28) & 1) != 0;
-		state.shaderVariant = ShaderVariant((key >> 29) & 3);
+		state.shaderVariant = ShaderVariant(((key >> 29) & 3) | (((key >> 37) & 1) << 2));
 		state.multiview = ((key >> 31) & 1) != 0;
 		state.stereoPassMode = uint8_t((key >> 32) & 3);
 		state.foveated = ((key >> 34) & 1) != 0;
@@ -278,6 +286,7 @@ bool VulkanRenderer::createPipelineResources() {
 	                                                        "vsWorldSimple");
 	m_vertexShaderWorldRelief = createShaderModule(m_device, spirv_vsWorldRelief, sizeof(spirv_vsWorldRelief),
 	                                               "vsWorldRelief");
+	m_vertexShaderModel = createShaderModule(m_device, spirv_vsModel, sizeof(spirv_vsModel), "vsModel");
 	if(m_multiview) {
 		m_vertexShadersMultiview[VertexTL] = createShaderModule(m_device, spirv_vsTLMultiview,
 		                                                        sizeof(spirv_vsTLMultiview), "vsTLMultiview");
@@ -295,9 +304,12 @@ bool VulkanRenderer::createPipelineResources() {
 		m_vertexShaderWorldReliefMultiview = createShaderModule(m_device, spirv_vsWorldReliefMultiview,
 		                                                        sizeof(spirv_vsWorldReliefMultiview),
 		                                                        "vsWorldReliefMultiview");
+		m_vertexShaderModelMultiview = createShaderModule(m_device, spirv_vsModelMultiview,
+		                                                  sizeof(spirv_vsModelMultiview), "vsModelMultiview");
 		if(!m_vertexShadersMultiview[VertexTL] || !m_vertexShadersMultiview[VertexWorld]
 		   || !m_vertexShadersMultiview[VertexWorld3] || !m_vertexShadersSimpleMultiview[VertexTL]
-		   || !m_vertexShadersSimpleMultiview[VertexWorld] || !m_vertexShaderWorldReliefMultiview) {
+		   || !m_vertexShadersSimpleMultiview[VertexWorld] || !m_vertexShaderWorldReliefMultiview
+		   || !m_vertexShaderModelMultiview) {
 			return false;
 		}
 	}
@@ -306,9 +318,11 @@ bool VulkanRenderer::createPipelineResources() {
 	m_pixelShaderCutout = createShaderModule(m_device, spirv_psCutout, sizeof(spirv_psCutout), "psCutout");
 	m_pixelShaderWorldRelief = createShaderModule(m_device, spirv_psWorldRelief, sizeof(spirv_psWorldRelief),
 	                                              "psWorldRelief");
+	m_pixelShaderModel = createShaderModule(m_device, spirv_psModel, sizeof(spirv_psModel), "psModel");
 	if(!m_vertexShaders[VertexTL] || !m_vertexShaders[VertexWorld] || !m_vertexShaders[VertexWorld3]
 	   || !m_vertexShadersSimple[VertexTL] || !m_vertexShadersSimple[VertexWorld] || !m_vertexShaderWorldRelief
-	   || !m_pixelShader || !m_pixelShaderSimple || !m_pixelShaderCutout || !m_pixelShaderWorldRelief) {
+	   || !m_pixelShader || !m_pixelShaderSimple || !m_pixelShaderCutout || !m_pixelShaderWorldRelief
+	   || !m_vertexShaderModel || !m_pixelShaderModel) {
 		return false;
 	}
 	m_blitVertexShader = createShaderModule(m_device, spirv_vsBlit, sizeof(spirv_vsBlit), "vsBlit");
@@ -566,6 +580,10 @@ void VulkanRenderer::releasePipelineResources() {
 	m_vertexShaderWorldRelief = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_vertexShaderWorldReliefMultiview, nullptr);
 	m_vertexShaderWorldReliefMultiview = VK_NULL_HANDLE;
+	vkDestroyShaderModule(m_device, m_vertexShaderModel, nullptr);
+	m_vertexShaderModel = VK_NULL_HANDLE;
+	vkDestroyShaderModule(m_device, m_vertexShaderModelMultiview, nullptr);
+	m_vertexShaderModelMultiview = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShader, nullptr);
 	m_pixelShader = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderSimple, nullptr);
@@ -574,6 +592,8 @@ void VulkanRenderer::releasePipelineResources() {
 	m_pixelShaderCutout = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderWorldRelief, nullptr);
 	m_pixelShaderWorldRelief = VK_NULL_HANDLE;
+	vkDestroyShaderModule(m_device, m_pixelShaderModel, nullptr);
+	m_pixelShaderModel = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderSampleShading, nullptr);
 	m_pixelShaderSampleShading = VK_NULL_HANDLE;
 
@@ -596,9 +616,12 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	bool simpleShader = (state.shaderVariant == ShaderSimple || state.shaderVariant == ShaderCutout);
 	arx_assert(!simpleShader || state.vertexType != VertexWorld3);
 	arx_assert(state.shaderVariant != ShaderWorldRelief || state.vertexType == VertexWorld);
+	arx_assert(state.shaderVariant != ShaderModel || state.vertexType == VertexTL);
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
 	if(state.shaderVariant == ShaderWorldRelief) {
 		stages[0].module = state.multiview ? m_vertexShaderWorldReliefMultiview : m_vertexShaderWorldRelief;
+	} else if(state.shaderVariant == ShaderModel) {
+		stages[0].module = state.multiview ? m_vertexShaderModelMultiview : m_vertexShaderModel;
 	} else if(state.multiview) {
 		stages[0].module = simpleShader ? m_vertexShadersSimpleMultiview[state.vertexType]
 		                                : m_vertexShadersMultiview[state.vertexType];
@@ -611,6 +634,7 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 		case ShaderSimple: stages[1].module = m_pixelShaderSimple; break;
 		case ShaderCutout: stages[1].module = m_pixelShaderCutout; break;
 		case ShaderWorldRelief: stages[1].module = m_pixelShaderWorldRelief; break;
+		case ShaderModel: stages[1].module = m_pixelShaderModel; break;
 		default: stages[1].module = state.sampleShading ? m_pixelShaderSampleShading : m_pixelShader; break;
 	}
 	stages[1].pName = "psMain";
@@ -895,22 +919,30 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 
 	// Blended VertexWorld draws are POLY_TRANS world polygons with zero normals (see Mesh.cpp) and skip relief/lighting
 	bool opaqueWorld = (type == VertexWorld && !m_state.isBlendEnabled());
+	bool opaqueModel = (type == VertexTL && m_modelBatch && m_drawingScene && !m_state.isBlendEnabled());
 
 	// Material of the main texture, same as the Direct3D 11 backend (without the model tessellation)
 	if(stage0Texture) {
 
 		const TextureMaterial & material = stage0Texture->material();
 
-		// Relief map for normal mapping and parallax mapping of opaque world geometry (generated lazily on first draw)
-		if(opaqueWorld && reliefMapsEnabled()) {
+		// Relief map for normal mapping and parallax mapping of opaque world geometry, and for normal mapping of opaque
+		// models (generated lazily on first draw)
+		if((opaqueWorld || (opaqueModel && m_normalMapStrength > 0.f && material.relief > 0.f)) && reliefMapsEnabled()) {
 			if(!stage0Texture->reliefView()) {
 				stage0Texture->updateReliefMap();
 			}
 			if(stage0Texture->reliefView()) {
 				materialKey.views[3] = stage0Texture->reliefView();
 				psConstants.stages[0][3] = 1;
-				psConstants.relief[0] = m_normalMapStrength * NormalMapSlopeScale;
-				psConstants.relief[1] = m_parallaxStrength * ParallaxDepthScale;
+				if(opaqueModel) {
+					float strength = m_normalMapStrength * ModelReliefScale;
+					psConstants.relief[0] = strength * NormalMapSlopeScale * material.relief;
+					psConstants.relief[2] = std::min(strength, 1.f);
+				} else {
+					psConstants.relief[0] = m_normalMapStrength * NormalMapSlopeScale;
+					psConstants.relief[1] = m_parallaxStrength * ParallaxDepthScale;
+				}
 				psConstants.relief[3] = stage0Texture->reliefSizeLog2();
 			}
 		}
@@ -1010,10 +1042,13 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	                  && !(m_pixelLighting && opaqueWorld));
 	bool useWorldRelief = (!useSimple && noSpecialEffects
 	                       && type == VertexWorld && alphaTest == TestNone);
+	bool useModel = (!useSimple && noSpecialEffects && opaqueModel && alphaTest == TestNone);
 	if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
 	} else if(useWorldRelief) {
 		state.shaderVariant = ShaderWorldRelief;
+	} else if(useModel) {
+		state.shaderVariant = ShaderModel;
 	} else {
 		state.shaderVariant = ShaderFull;
 	}
