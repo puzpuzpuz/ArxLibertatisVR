@@ -53,7 +53,7 @@ namespace {
 
 /*
  * Standalone headsets (Android: Quest, Steam Frame) start with tuned mobile defaults: 2x MSAA, medium foveation,
- * 8x anisotropic filtering, no alpha-to-coverage or model smoothing, mobile bloom, per-pixel lighting, relief/specular
+ * 8x anisotropic filtering, no alpha-to-coverage, low model smoothing, mobile bloom, per-pixel lighting, relief/specular
  * surface effects and natural color grading enabled, and a medium comfort vignette
  */
 #ifdef __ANDROID__
@@ -101,12 +101,12 @@ constexpr const std::string_view
 
 constexpr const int
 	refreshRate = 0,
-	levelOfDetail = Standalone ? 0 : 2, // Low on standalone headsets: fewer lights per object, splats and decals
+	levelOfDetail = 2,
 	vsync = -1,
 	fpsLimit = -1,
 	maxAnisotropicFiltering = Standalone ? 8 : 9001,
-	characterSmoothing = Standalone ? 0 : 2,
-	objectSmoothing = Standalone ? 0 : 2,
+	characterSmoothing = Standalone ? 1 : 2,
+	objectSmoothing = Standalone ? 1 : 2,
 	shadows = Standalone ? 2 : 3,
 	alphaCutoutAntialiasing = Standalone ? 0 : 2,
 	cinematicWidescreenMode = CinematicFadeEdges,
