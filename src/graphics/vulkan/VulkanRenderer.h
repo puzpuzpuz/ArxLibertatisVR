@@ -555,8 +555,10 @@ private:
 	                       VkImageAspectFlags aspect, const Vec2i & size, VkSampleCountFlagBits samples,
 	                       uint32_t layers = 1, VkImageCreateFlags flags = 0);
 	void releaseImageTarget(ImageTarget & target);
+	bool canUseMobileBloom(bool multiview) const;
 	bool createSceneTargets(const Vec2i & size, VkSampleCountFlagBits samples, bool multiview = false,
-	                        StereoPassMode passMode = StereoPassDynamic, bool subsampled = false);
+	                        StereoPassMode passMode = StereoPassDynamic, bool foveated = false,
+	                        bool subsampled = false);
 	void releaseSceneTargets();
 	//! Size of the current target relative to the window, the game uses window pixels
 	Vec2f targetScale() const;
@@ -698,6 +700,7 @@ private:
 	bool m_multiview; //!< Multiview (Vulkan 1.1 core) enabled with >= 2 views
 	bool m_fragmentDensityMap; //!< VK_EXT_fragment_density_map enabled on the device
 	bool m_fragmentDensityMapDynamic; //!< VK_EXT_fragment_density_map dynamic density maps enabled
+	bool m_fragmentDensityMapNonSubsampled; //!< VK_EXT_fragment_density_map non-subsampled images enabled
 	VkPhysicalDeviceFeatures m_features; //!< Features enabled on the device
 	uint32_t m_queueFamily;
 	VkDevice m_device;
@@ -730,8 +733,10 @@ private:
 	bool m_scenePassStarted = false; //!< Since beginScene(), the scene pass is never resumed (see beginRendering)
 	bool m_sceneMultiview = false; //!< Current scene targets are 2-layer multiview arrays
 	StereoPassMode m_scenePassMode = StereoPassDynamic;
+	bool m_sceneFoveated = false; //!< Stereo VkRenderPass2 attaches the OpenXR fragment density map
 	bool m_sceneSubsampled = false; //!< Scene targets created with VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT for FDM
 	VkRenderPass m_activeStereoRenderPass = VK_NULL_HANDLE;
+	bool m_activeStereoFoveated = false; //!< Active stereo VkRenderPass2 has an FDM attachment
 	uint32_t m_activeStereoSubpass = 0;
 	uint32_t m_activeStereoSubpassCount = 0;
 	std::map<StereoRenderPassKey, VkRenderPass> m_stereoRenderPasses;

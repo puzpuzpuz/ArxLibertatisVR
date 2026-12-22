@@ -995,7 +995,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	state.multiview = multiview;
 	if(m_inScene && m_activeStereoRenderPass != VK_NULL_HANDLE) {
 		state.stereoPassMode = uint8_t(m_scenePassMode);
-		state.foveated = m_sceneSubsampled;
+		state.foveated = m_activeStereoFoveated;
 	}
 
 	bool noSpecialEffects = (type != VertexWorld3 && !state.sampleShading
