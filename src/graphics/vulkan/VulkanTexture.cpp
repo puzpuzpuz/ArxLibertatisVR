@@ -624,13 +624,7 @@ bool VulkanTexture::loadCompressedRelief(const res::path & filename) {
 		return false;
 	}
 
-	ParsedKtxAstc ktx;
-	if(!parseKtx1Astc(filename, m_renderer->maxImageDimension2D(), true, ktx)) {
-		LogWarning << "Failed to load pre-baked ASTC relief map " << filename << ", falling back to GPU generation";
-		return false;
-	}
-
-	if(ktx.albedoId.empty() || ktx.albedoId != m_albedoId) {
+	auto logMismatch = [&]() {
 		// A texture pack can replace the texture but not the relief map of another pack
 		static bool loggedFirstMismatch = false;
 		if(!loggedFirstMismatch) {
@@ -638,6 +632,21 @@ bool VulkanTexture::loadCompressedRelief(const res::path & filename) {
 			LogWarning << "Pre-baked ASTC relief map " << filename << " was made for another version of "
 			           << getFileName() << ", falling back to GPU generation (only logged once)";
 		}
+	};
+
+	if(m_albedoId.empty()) {
+		logMismatch();
+		return false;
+	}
+
+	ParsedKtxAstc ktx;
+	if(!parseKtx1Astc(filename, m_renderer->maxImageDimension2D(), true, ktx)) {
+		LogWarning << "Failed to load pre-baked ASTC relief map " << filename << ", falling back to GPU generation";
+		return false;
+	}
+
+	if(ktx.albedoId.empty() || ktx.albedoId != m_albedoId) {
+		logMismatch();
 		return false;
 	}
 
@@ -775,6 +784,7 @@ void recordVulkanMipmaps(VkCommandBuffer commands, VkImage image, uint32_t width
 void VulkanTexture::releaseImage() {
 
 	releaseReliefMap();
+	m_albedoId.clear();
 
 	if(!m_texture || !m_renderer) {
 		return;

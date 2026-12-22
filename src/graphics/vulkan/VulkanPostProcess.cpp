@@ -125,6 +125,24 @@ VkShaderModule createModule(VkDevice device, const unsigned char * code, size_t 
 	return module;
 }
 
+BloomConstants makeBloomConstants(const Vec2i & sourceSize, float strength, size_t levels,
+                                  const Vec4f & rect = FullRect) {
+	BloomConstants bloom = {};
+	bloom.params[0] = BloomThreshold;
+	bloom.params[1] = BloomKnee;
+	// The upsampled levels add up, normalize the result
+	bloom.params[2] = 6.f * strength / float(levels);
+	bloom.source[0] = 1.f / float(sourceSize.x);
+	bloom.source[1] = 1.f / float(sourceSize.y);
+	bloom.source[2] = float(sourceSize.x);
+	bloom.source[3] = float(sourceSize.y);
+	bloom.clamp[0] = rect.x + 0.5f * bloom.source[0];
+	bloom.clamp[1] = rect.y + 0.5f * bloom.source[1];
+	bloom.clamp[2] = rect.x + rect.z - 0.5f * bloom.source[0];
+	bloom.clamp[3] = rect.y + rect.w - 0.5f * bloom.source[1];
+	return bloom;
+}
+
 GradingConstants makeGradingConstants(size_t presetIndex, const Vec2i & size, bool vignette) {
 	GradingConstants constants = {};
 	const ColorGradingPreset & preset = ColorGradingPresets[presetIndex];
@@ -1429,21 +1447,8 @@ void VulkanRenderer::renderBloom(ImageTarget & scene) {
 		                VkImageView sourceView = VK_NULL_HANDLE) {
 			for(size_t i = 0; i < rectCount; i++) {
 				const Vec4f & rect = rects[i];
-				BloomConstants & bloom = constants[i];
-				bloom = BloomConstants();
-				bloom.params[0] = BloomThreshold;
-				bloom.params[1] = BloomKnee;
-				// The upsampled levels add up, normalize the result
-				bloom.params[2] = 6.f * m_bloomStrength / float(BloomLevels);
-				bloom.source[0] = 1.f / float(sourceSize.x);
-				bloom.source[1] = 1.f / float(sourceSize.y);
-				bloom.source[2] = float(sourceSize.x);
-				bloom.source[3] = float(sourceSize.y);
-				bloom.clamp[0] = rect.x + 0.5f * bloom.source[0];
-				bloom.clamp[1] = rect.y + 0.5f * bloom.source[1];
-				bloom.clamp[2] = rect.x + rect.z - 0.5f * bloom.source[0];
-				bloom.clamp[3] = rect.y + rect.w - 0.5f * bloom.source[1];
-				regions[i] = { rect, &bloom };
+				constants[i] = makeBloomConstants(sourceSize, m_bloomStrength, BloomLevels, rect);
+				regions[i] = { rect, &constants[i] };
 			}
 			postPass(target, format, targetSize, source, shader, entry, layout, regions, rectCount,
 			         sizeof(BloomConstants), additive, targetView, sourceView);
@@ -1503,18 +1508,7 @@ bool VulkanRenderer::renderBloomMobile(ImageTarget & scene) {
 		transition(source, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 		transition(target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
-		BloomConstants bloom = {};
-		bloom.params[0] = BloomThreshold;
-		bloom.params[1] = BloomKnee;
-		bloom.params[2] = 6.f * m_bloomStrength / float(m_sceneBloomLevels);
-		bloom.source[0] = 1.f / float(sourceSize.x);
-		bloom.source[1] = 1.f / float(sourceSize.y);
-		bloom.source[2] = float(sourceSize.x);
-		bloom.source[3] = float(sourceSize.y);
-		bloom.clamp[0] = 0.5f * bloom.source[0];
-		bloom.clamp[1] = 0.5f * bloom.source[1];
-		bloom.clamp[2] = 1.f - 0.5f * bloom.source[0];
-		bloom.clamp[3] = 1.f - 0.5f * bloom.source[1];
+		BloomConstants bloom = makeBloomConstants(sourceSize, m_bloomStrength, m_sceneBloomLevels);
 
 		VkCommandBuffer commands = m_frames[m_frameIndex].commands;
 		VkRenderPassBeginInfo beginInfo = { VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
@@ -1563,18 +1557,7 @@ void VulkanRenderer::compositeMobileBloomFallback(ImageTarget & scene) {
 		return;
 	}
 
-	BloomConstants bloom = {};
-	bloom.params[0] = BloomThreshold;
-	bloom.params[1] = BloomKnee;
-	bloom.params[2] = 6.f * m_bloomStrength / float(m_sceneBloomLevels);
-	bloom.source[0] = 1.f / float(m_bloomSizes[0].x);
-	bloom.source[1] = 1.f / float(m_bloomSizes[0].y);
-	bloom.source[2] = float(m_bloomSizes[0].x);
-	bloom.source[3] = float(m_bloomSizes[0].y);
-	bloom.clamp[0] = 0.5f * bloom.source[0];
-	bloom.clamp[1] = 0.5f * bloom.source[1];
-	bloom.clamp[2] = 1.f - 0.5f * bloom.source[0];
-	bloom.clamp[3] = 1.f - 0.5f * bloom.source[1];
+	BloomConstants bloom = makeBloomConstants(m_bloomSizes[0], m_bloomStrength, m_sceneBloomLevels);
 
 	PostRegion region = { FullRect, &bloom };
 	for(uint32_t eye = 0; eye < scene.layers; eye++) {
@@ -1730,17 +1713,7 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 	VkImageView bloomView = VK_NULL_HANDLE;
 
 	if(fuseBloom) {
-		bloomConstants.params[0] = BloomThreshold;
-		bloomConstants.params[1] = BloomKnee;
-		bloomConstants.params[2] = 6.f * m_bloomStrength / float(m_sceneBloomLevels);
-		bloomConstants.source[0] = 1.f / float(m_bloomSizes[0].x);
-		bloomConstants.source[1] = 1.f / float(m_bloomSizes[0].y);
-		bloomConstants.source[2] = float(m_bloomSizes[0].x);
-		bloomConstants.source[3] = float(m_bloomSizes[0].y);
-		bloomConstants.clamp[0] = 0.5f * bloomConstants.source[0];
-		bloomConstants.clamp[1] = 0.5f * bloomConstants.source[1];
-		bloomConstants.clamp[2] = 1.f - 0.5f * bloomConstants.source[0];
-		bloomConstants.clamp[3] = 1.f - 0.5f * bloomConstants.source[1];
+		bloomConstants = makeBloomConstants(m_bloomSizes[0], m_bloomStrength, m_sceneBloomLevels);
 		bloomView = m_bloomTargets[0].view;
 		firstConstants = &bloomConstants;
 		firstConstantsSize = sizeof(bloomConstants);

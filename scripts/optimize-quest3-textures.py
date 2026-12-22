@@ -543,7 +543,10 @@ def convert_one(
         gl_internal_fmt, mip_blobs = encode_astc_mips(
             mips, has_alpha, block_str, astcenc_bin, quality, rel_stem, td, "m"
         )
-        albedo_id = hashlib.sha256(b"".join(mip_blobs)).hexdigest()[:16]
+        h_albedo = hashlib.sha256(struct.pack("<4I", w, h, gl_internal_fmt, gl_base_fmt))
+        for blob in mip_blobs:
+            h_albedo.update(blob)
+        albedo_id = h_albedo.hexdigest()[:16]
         out_path = out_dir / f"{rel_stem}.ktx"
         write_ktx1(out_path, w, h, gl_internal_fmt, gl_base_fmt, mip_blobs, albedo_id)
         relief_path = out_dir / f"{rel_stem}.relief.ktx"
@@ -604,6 +607,8 @@ def main() -> int:
 
     t0 = time.monotonic()
     textures, other_files = collect_inputs(args.inputs)
+    if not args.relief_maps:
+        other_files = {rel: val for rel, val in other_files.items() if not rel.endswith(".relief.ktx")}
     print(f"Found {len(textures)} unique textures and {len(other_files)} non-texture assets across {len(args.inputs)} input(s)")
     relief_desc = f"{args.relief_size}px/{args.relief_block}" if args.relief_maps else "off"
     print(f"Using {astcenc_bin} | opaque={args.opaque_block} alpha={args.alpha_block} relief={relief_desc} quality={args.quality} max_size={args.max_size} jobs={args.jobs}")
