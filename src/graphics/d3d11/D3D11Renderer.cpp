@@ -184,7 +184,7 @@ const float ReflectionDistance = 2000.f;
 
 struct LightConstants {
 	s32 count[4];
-	// Per light: position + fall start, color * intensity + fall end
+	// Per light: position + fall end, color * intensity + 1 / (fall end - fall start)
 	float lights[MaxPixelLights * 2][4];
 };
 

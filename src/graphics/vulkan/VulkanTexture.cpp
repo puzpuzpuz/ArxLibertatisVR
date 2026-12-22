@@ -727,6 +727,7 @@ void VulkanTexture::releaseReliefMap() {
 	m_relief = VK_NULL_HANDLE;
 	m_reliefAllocation = VK_NULL_HANDLE;
 	m_reliefView = VK_NULL_HANDLE;
+	m_reliefSizeLog2 = 0.f;
 
 }
 

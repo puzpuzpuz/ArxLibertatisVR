@@ -807,7 +807,10 @@ static void Insertllight(std::array<EERIE_LIGHT *, llightsSize> & llights,
 	}
 	
 	const float range = el->fallend + (forPlayerColor ? el->fallstart : 0.f);
-	const float maxDistance = std::max(range + 560.f, 0.f);
+	const float maxDistance = range + 560.f;
+	if(maxDistance < 0.f) {
+		return;
+	}
 	const float distance2 = arx::distance2(el->pos, pos);
 	if(distance2 > maxDistance * maxDistance) {
 		return;
@@ -989,12 +992,12 @@ static float getSurfaceLightIntensity(const LightType & light, const Vec3f & pos
 	
 	const float distance2 = glm::dot(toLight, toLight);
 	const float range = std::max(light.fallstart, light.fallend);
-	if(distance2 > range * range) {
+	if(!(distance2 > 0.f) || range <= 0.f || distance2 > range * range) {
 		return 0.f;
 	}
 	
-	const float intensity = projection / std::sqrt(distance2) * (light.intensity * GLOBAL_LIGHT_FACTOR);
-	const float distance = ffsqrt(distance2); // Never less than the exact distance
+	const float distance = std::sqrt(distance2);
+	const float intensity = (projection / distance) * (light.intensity * GLOBAL_LIGHT_FACTOR);
 	if(distance <= light.fallstart) {
 		return intensity;
 	}

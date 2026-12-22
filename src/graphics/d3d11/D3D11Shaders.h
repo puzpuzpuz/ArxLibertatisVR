@@ -305,9 +305,13 @@ void pixelLighting(float3 position, float3 normal, float3 view, int diffuseCount
                    out half3_t diffuse, out half3_t specular) {
 	diffuse = half3_t(0, 0, 0);
 	specular = half3_t(0, 0, 0);
-	float normalView = dot(normal, view);
+	float normalView = 0;
 	// Highlights are below 1/4096 past this squared cosine, which is the case for most lights
-	float minCosHalf2 = exp2(-24 / max(exponent, 1));
+	float minCosHalf2 = 0;
+	[branch] if(exponent > 0) {
+		normalView = dot(normal, view);
+		minCosHalf2 = exp2(-24 / max(exponent, 1));
+	}
 	[loop] for(int i = 0; i < count; i++) {
 		float4 a = lights[i * 2];
 		float3 toLight = a.xyz - position;
@@ -331,7 +335,7 @@ void pixelLighting(float3 position, float3 normal, float3 view, int diffuseCount
 			float halfLength2 = 2 + 2 * dot(toLight, view) * invDist;
 			// There is no half vector if the light is opposite to the viewer, only rounding errors
 			if(normalHalf > 0 && halfLength2 > 1e-6 && normalHalf * normalHalf > minCosHalf2 * halfLength2) {
-				float cosHalf2 = min(normalHalf * normalHalf / halfLength2, 1);
+				float cosHalf2 = saturate(normalHalf * normalHalf / halfLength2);
 				specular += lightColor * half_t(pow(cosHalf2, exponent * 0.5));
 			}
 		}
@@ -380,12 +384,12 @@ void modelReliefLighting(float3 position, float3 normal, float3 bumped, int coun
 	bumpedLight = 0;
 	[loop] for(int i = 0; i < count; i++) {
 		float4 a = lights[i * 2];
-		float4 b = lights[i * 2 + 1];
 		float3 toLight = a.xyz - position;
 		float distance2 = dot(toLight, toLight);
 		if(distance2 >= a.w * a.w) {
 			continue;
 		}
+		float4 b = lights[i * 2 + 1];
 		float distance = sqrt(distance2);
 		float3 direction = toLight / max(distance, 0.0001);
 		float intensity = dot(b.rgb, float3(0.333, 0.333, 0.333)) * saturate((a.w - distance) * b.w);

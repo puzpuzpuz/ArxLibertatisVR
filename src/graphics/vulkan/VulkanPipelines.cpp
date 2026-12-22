@@ -1518,7 +1518,6 @@ void VulkanRenderer::createReliefMap(VkImage sourceImage, VkImageView sourceView
 	}
 #endif
 	uint32_t levels = vulkanMipLevels(width, height);
-	reliefSize = Vec2i(s32(width), s32(height));
 
 	VkImageView sampledSource = sourceView;
 	VkImageView shiftedSource = VK_NULL_HANDLE;
@@ -1659,5 +1658,7 @@ void VulkanRenderer::createReliefMap(VkImage sourceImage, VkImageView sourceView
 			vkDestroyImageView(device, shiftedSource, nullptr);
 		}
 	});
+
+	reliefSize = Vec2i(s32(width), s32(height));
 
 }
