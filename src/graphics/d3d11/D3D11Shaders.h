@@ -329,7 +329,8 @@ void pixelLighting(float3 position, float3 normal, float3 view, int diffuseCount
 			// to 128 (glass, water, crystal) show up as bands
 			float normalHalf = cosAngle + normalView;
 			float halfLength2 = 2 + 2 * dot(toLight, view) * invDist;
-			if(normalHalf > 0 && normalHalf * normalHalf > minCosHalf2 * halfLength2) {
+			// There is no half vector if the light is opposite to the viewer, only rounding errors
+			if(normalHalf > 0 && halfLength2 > 1e-6 && normalHalf * normalHalf > minCosHalf2 * halfLength2) {
 				float cosHalf2 = min(normalHalf * normalHalf / halfLength2, 1);
 				specular += lightColor * half_t(pow(cosHalf2, exponent * 0.5));
 			}
