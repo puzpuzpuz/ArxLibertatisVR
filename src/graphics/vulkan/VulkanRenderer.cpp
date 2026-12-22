@@ -1227,15 +1227,25 @@ void VulkanRenderer::releaseSizeDependentResources() {
 
 }
 
-bool VulkanRenderer::canUseMobileBloom(bool multiview) const {
+bool VulkanRenderer::canUseMobileBloom(bool multiview) {
 #ifdef __ANDROID__
 	// On Android, keep m_sceneDepth transient (avoiding ~47 MB MSAA D24S8 GMEM->DRAM store), mask the held book/note
-	// via the scene alpha channel, and run a 4-level quarter-res multiview bloom chain fused into final compose
-	return m_bloom && multiview && supportsRenderPass2() && m_blitMultiviewVertexShader
-	       && m_bloomPrefilterArrayShader && m_bloomDownsampleArrayShader && m_bloomUpsampleArrayShader;
+	// via the scene alpha channel, and run a 4-level quarter-res multiview bloom chain fused into final compose.
+	// The scene targets do not fit the desktop bloom then, so use that one if any of the mobile passes cannot be drawn.
+	return m_bloom && multiview && supportsRenderPass2() && hasMobileBloomPipelines();
 #else
 	ARX_UNUSED(multiview);
 	return false;
+#endif
+}
+
+bool VulkanRenderer::bloomDisablesFoveation() const {
+#ifdef __ANDROID__
+	// Bloom needs the offscreen scene pass, only foveated with non-subsampled images (see beginScene)
+	return m_fragmentDensityMap && !m_fragmentDensityMapNonSubsampled;
+#else
+	// No mobile bloom, see canUseMobileBloom()
+	return m_fragmentDensityMap;
 #endif
 }
 
@@ -1525,7 +1535,7 @@ void VulkanRenderer::beginScene() {
 	}
 	if(size != m_sceneSize || samples != m_sceneSamples || multiview != m_sceneMultiview
 	   || passMode != m_scenePassMode || foveated != m_sceneFoveated || subsampled != m_sceneSubsampled
-	   || bool(m_bloomTargets[0].image) != m_bloom) {
+	   || bool(m_bloomTargets[0].image) != m_bloom || canUseMobileBloom(multiview) != m_sceneMobileBloom) {
 		if(!createSceneTargets(size, samples, multiview, passMode, foveated, subsampled)) {
 			// Fall back to non-subsampled offscreen targets if direct / subsampled creation failed
 			if(passMode == StereoPassDirectResolve || passMode == StereoPassDirectGrading) {

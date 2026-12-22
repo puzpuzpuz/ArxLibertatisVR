@@ -267,6 +267,7 @@ public:
 	bool supportsFragmentDensityMap() const { return m_fragmentDensityMap; }
 	//! Whether VK_EXT_fragment_density_map dynamic density maps are supported
 	bool supportsDynamicFragmentDensityMap() const { return m_fragmentDensityMapDynamic; }
+	bool bloomDisablesFoveation() const override;
 	/*!
 	 * Associate an XR_FB_foveation_vulkan density map VkImage with its OpenXR swapchain VkImage
 	 * \return false if the 2-layer color view or the density map view of the image cannot be created
@@ -555,7 +556,7 @@ private:
 	                       VkImageAspectFlags aspect, const Vec2i & size, VkSampleCountFlagBits samples,
 	                       uint32_t layers = 1, VkImageCreateFlags flags = 0);
 	void releaseImageTarget(ImageTarget & target);
-	bool canUseMobileBloom(bool multiview) const;
+	bool canUseMobileBloom(bool multiview);
 	bool createSceneTargets(const Vec2i & size, VkSampleCountFlagBits samples, bool multiview = false,
 	                        StereoPassMode passMode = StereoPassDynamic, bool foveated = false,
 	                        bool subsampled = false);
@@ -612,6 +613,10 @@ private:
 	//! The views of the scene target: both eyes of the stereo scene, or the whole target
 	std::vector<Vec4f> sceneRegions() const;
 	void renderBloom(ImageTarget & scene);
+	//! Pipeline of a mobile bloom pass, VK_NULL_HANDLE if it or its render pass cannot be created
+	VkPipeline getMobileBloomPipeline(VkShaderModule shader, const char * entry, bool additive);
+	//! Whether all passes of renderBloomMobile() can be drawn
+	bool hasMobileBloomPipelines();
 	//! Lightweight quarter-res multiview bloom chain (Android); returns true if m_bloomTargets[0] is ready for compose
 	bool renderBloomMobile(ImageTarget & scene);
 	//! Composite mobile bloom onto scene per eye when fused direct-multiview compose is not used

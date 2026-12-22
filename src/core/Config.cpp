@@ -819,6 +819,7 @@ bool Config::init(const fs::path & file) {
 	video.ambientOcclusion = glm::clamp(ambientOcclusion, 0.f, 1.f);
 	float bloom = reader.getKey(Section::Video, Key::bloom, Default::bloom);
 	video.bloom = glm::clamp(bloom, 0.f, 1.f);
+	video.bloomIsDefault = (reader.getKey(Section::Video, Key::bloom) == nullptr);
 	float normalMaps = reader.getKey(Section::Video, Key::normalMaps, Default::normalMaps);
 	video.normalMaps = glm::clamp(normalMaps, 0.f, 1.f);
 	float parallaxMapping = reader.getKey(Section::Video, Key::parallaxMapping, Default::parallaxMapping);

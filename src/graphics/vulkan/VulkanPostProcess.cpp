@@ -1483,22 +1483,33 @@ void VulkanRenderer::renderBloom(ImageTarget & scene) {
 
 }
 
-bool VulkanRenderer::renderBloomMobile(ImageTarget & scene) {
+VkPipeline VulkanRenderer::getMobileBloomPipeline(VkShaderModule shader, const char * entry, bool additive) {
 
-	if(!m_bloomTargets[0].image || m_sceneBloomLevels == 0 || scene.layers != 2 || !m_blitMultiviewVertexShader
-	   || !m_bloomPrefilterArrayShader || !m_bloomDownsampleArrayShader || !m_bloomUpsampleArrayShader) {
-		return false;
+	VkRenderPass renderPass = (shader && m_blitMultiviewVertexShader) ? getBloomRenderPass(additive) : VK_NULL_HANDLE;
+	if(!renderPass) {
+		return VK_NULL_HANDLE;
 	}
 
-	VkRenderPass replacePass = getBloomRenderPass(false);
-	VkRenderPass additivePass = getBloomRenderPass(true);
-	if(!replacePass || !additivePass) {
+	return getPostPipeline(shader, entry, m_bloomLayout, m_bloomFormat, additive, false, m_blitMultiviewVertexShader,
+	                       "vsBlitMultiview", renderPass, 0);
+}
+
+bool VulkanRenderer::hasMobileBloomPipelines() {
+	return getMobileBloomPipeline(m_bloomPrefilterArrayShader, "psBloomPrefilterArray", false) != VK_NULL_HANDLE
+	       && getMobileBloomPipeline(m_bloomDownsampleArrayShader, "psBloomDownsampleArray", false) != VK_NULL_HANDLE
+	       && getMobileBloomPipeline(m_bloomUpsampleArrayShader, "psBloomUpsampleArray", true) != VK_NULL_HANDLE;
+}
+
+bool VulkanRenderer::renderBloomMobile(ImageTarget & scene) {
+
+	// The scene only has the targets of the mobile bloom if the pipelines are available, see canUseMobileBloom()
+	if(!m_bloomTargets[0].image || m_sceneBloomLevels == 0 || scene.layers != 2 || !hasMobileBloomPipelines()) {
 		return false;
 	}
 
 	auto runPass = [&](ImageTarget & target, const Vec2i & targetSize, ImageTarget & source, const Vec2i & sourceSize,
 	                   VkShaderModule shader, const char * entry, bool additive) -> bool {
-		VkRenderPass renderPass = additive ? additivePass : replacePass;
+		VkRenderPass renderPass = getBloomRenderPass(additive);
 		VkFramebuffer framebuffer = getStereoFramebuffer(renderPass, &target.view, 1, targetSize);
 		if(!framebuffer) {
 			return false;
@@ -1520,10 +1531,8 @@ bool VulkanRenderer::renderBloomMobile(ImageTarget & scene) {
 		VkSubpassEndInfo subpassEnd = { VK_STRUCTURE_TYPE_SUBPASS_END_INFO };
 
 		m_cmdBeginRenderPass2(commands, &beginInfo, &subpassBegin);
-		VkPipeline pipeline = getPostPipeline(shader, entry, m_bloomLayout, m_bloomFormat, additive, false,
-		                                      m_blitMultiviewVertexShader, "vsBlitMultiview", renderPass, 0);
-		bool drawn = drawPostPass(pipeline, m_bloomLayout, source.view, FullRect, &bloom, sizeof(bloom),
-		                          targetSize, FullRect);
+		bool drawn = drawPostPass(getMobileBloomPipeline(shader, entry, additive), m_bloomLayout, source.view, FullRect,
+		                          &bloom, sizeof(bloom), targetSize, FullRect);
 		if(drawn) {
 			vkCmdDraw(commands, 3, 1, 0, 0);
 		}
@@ -1687,9 +1696,22 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 		return composeSceneToDirectEyes(scene, targetImage, targetImage, true);
 	}
 
-	bool fuseBloom = withBloom && m_bloomTargets[0].image && m_sceneBloomLevels > 0
-	                 && (m_colorGrading != 0 ? (m_gradingBloomArrayShader != VK_NULL_HANDLE)
-	                                         : (m_blitBloomArrayShader != VK_NULL_HANDLE));
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	const PostLayout * layout = &m_blitLayout;
+	if(withBloom && m_bloomTargets[0].image && m_sceneBloomLevels > 0) {
+		if(m_colorGrading != 0 && m_gradingBloomArrayShader) {
+			layout = &m_gradingBloomLayout;
+			pipeline = getPostPipeline(m_gradingBloomArrayShader, "psColorGradingBloomArray", m_gradingBloomLayout,
+			                           m_colorFormat, false, false, m_blitMultiviewVertexShader, "vsBlitMultiview",
+			                           renderPass, 0);
+		} else if(m_colorGrading == 0 && m_blitBloomArrayShader) {
+			layout = &m_blitBloomLayout;
+			pipeline = getPostPipeline(m_blitBloomArrayShader, "psBlitBloomArray", m_blitBloomLayout, m_colorFormat,
+			                           false, false, m_blitMultiviewVertexShader, "vsBlitMultiview", renderPass, 0);
+		}
+	}
+	// Without the fused pipeline add the bloom to the scene first, then compose it like without bloom
+	bool fuseBloom = (pipeline != VK_NULL_HANDLE);
 	if(withBloom && !fuseBloom) {
 		compositeMobileBloomFallback(scene);
 	}
@@ -1702,8 +1724,6 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 		transition(m_bloomTargets[0], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 	}
 
-	VkPipeline pipeline = VK_NULL_HANDLE;
-	const PostLayout * layout = &m_blitLayout;
 	GradingConstants gradingConstants = {};
 	BloomConstants bloomConstants = {};
 	const void * firstConstants = nullptr;
@@ -1718,18 +1738,10 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 		firstConstants = &bloomConstants;
 		firstConstantsSize = sizeof(bloomConstants);
 
-		if(m_colorGrading != 0 && m_gradingBloomArrayShader) {
+		if(m_colorGrading != 0) {
 			gradingConstants = makeGradingConstants(m_colorGrading, m_stereoSize, false);
 			secondConstants = &gradingConstants;
 			secondConstantsSize = sizeof(gradingConstants);
-			layout = &m_gradingBloomLayout;
-			pipeline = getPostPipeline(m_gradingBloomArrayShader, "psColorGradingBloomArray", m_gradingBloomLayout,
-			                           m_colorFormat, false, false, m_blitMultiviewVertexShader, "vsBlitMultiview",
-			                           renderPass, 0);
-		} else {
-			layout = &m_blitBloomLayout;
-			pipeline = getPostPipeline(m_blitBloomArrayShader, "psBlitBloomArray", m_blitBloomLayout, m_colorFormat,
-			                           false, false, m_blitMultiviewVertexShader, "vsBlitMultiview", renderPass, 0);
 		}
 	} else if(m_colorGrading != 0 && m_gradingArrayShader) {
 		gradingConstants = makeGradingConstants(m_colorGrading, m_stereoSize, false);
@@ -1739,6 +1751,7 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 		pipeline = getPostPipeline(m_gradingArrayShader, "psColorGradingArray", m_gradingLayout, m_colorFormat, false,
 		                           false, m_blitMultiviewVertexShader, "vsBlitMultiview", renderPass, 0);
 	} else {
+		layout = &m_blitLayout;
 		pipeline = getPostPipeline(m_blitArrayPixelShader, "psBlitArray", m_blitLayout, m_colorFormat, false, false,
 		                           m_blitMultiviewVertexShader, "vsBlitMultiview", renderPass, 0);
 	}
