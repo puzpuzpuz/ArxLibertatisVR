@@ -50,8 +50,12 @@ struct MeshLighting {
 //! Largest number of segments per edge
 const int MeshSmoothingMaxSegments = 4;
 
-//! Number of segments each edge is split into for a smoothing level (0 = off to 3) and a distance
-int meshSmoothingSegments(int level, float distance);
+/*!
+ * Number of segments each edge is split into for a smoothing level (0 = off to 3) and a distance
+ *
+ * Models with many faces are already round and are not split, they only get the smooth normals.
+ */
+int meshSmoothingSegments(int level, float distance, size_t faceCount);
 
 //! Largest number of segments that is worth it for a model of this size on the screen in pixels
 int meshSmoothingSegmentsForSize(float pixels);

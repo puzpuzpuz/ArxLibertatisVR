@@ -36,7 +36,18 @@ static const float CreaseCosine = 0.5f;
 static const float SmoothingFullDistance = 1000.f;
 static const float SmoothingEndDistance = 3000.f;
 
-int meshSmoothingSegments(int level, float distance) {
+/*!
+ * Models with at least this many faces are detailed enough without splitting them
+ *
+ * The original models have up to 2094 faces, the high detail replacements for characters around 4000.
+ */
+static const size_t DetailedModelFaceCount = 2500;
+
+int meshSmoothingSegments(int level, float distance, size_t faceCount) {
+	
+	if(faceCount >= DetailedModelFaceCount) {
+		return 1;
+	}
 	
 	int segments = std::clamp(level, 0, MeshSmoothingMaxSegments - 1) + 1;
 	
