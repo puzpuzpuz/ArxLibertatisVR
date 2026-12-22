@@ -340,6 +340,7 @@ private:
 	std::array<EyeSwapchain, EyeCount> m_swapchains;
 	bool m_multiviewSwapchain = false; //!< Single 2-layer OpenXR eye swapchain in m_swapchains[0]
 	bool m_foveationSupported = false; //!< XR_FB_foveation* + XR_FB_swapchain_update_state enabled
+	bool m_layerSettingsSupported = false; //!< XR_FB_composition_layer_settings: sharpening by the compositor
 	bool m_foveatedSwapchain = false; //!< Eye swapchain created with XR_FB_foveation FDM
 	bool m_directStereoActive = false; //!< Multiview eye swapchain acquired before beginStereo() for direct rendering
 	std::array<XrView, EyeCount> m_views;

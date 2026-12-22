@@ -54,7 +54,7 @@ namespace {
 /*
  * Standalone headsets (Android: Quest, Steam Frame) start with tuned mobile defaults: 2x MSAA, medium foveation,
  * 8x anisotropic filtering, no alpha-to-coverage, low model smoothing, mobile bloom, per-pixel lighting, relief/specular
- * surface effects and natural color grading enabled, and a medium comfort vignette
+ * surface effects and natural color grading enabled, sharpening by the compositor, and a medium comfort vignette
  */
 #ifdef __ANDROID__
 constexpr bool Standalone = true;
@@ -124,7 +124,8 @@ constexpr const int
 	vrVignette = Standalone ? 2 : 0,
 	vrMSAASamples = Standalone ? 2 : 4,
 	vrRefreshRate = 0,
-	vrFoveation = Standalone ? 2 : 0;
+	vrFoveation = Standalone ? 2 : 0,
+	vrSharpening = Standalone ? 1 : 0;
 
 constexpr const bool
 	fullscreen = true,
@@ -402,6 +403,7 @@ constexpr const std::string_view
 	vrRefreshRate = "refresh_rate",
 	vrFoveation = "foveation",
 	vrFoveationDynamic = "foveation_dynamic",
+	vrSharpening = "sharpening",
 	vrSpriteSizeLimit = "sprite_size_limit";
 
 // Input key options
@@ -731,6 +733,7 @@ bool Config::save() {
 	writer.writeKey(Key::vrRefreshRate, vr.refreshRate);
 	writer.writeKey(Key::vrFoveation, vr.foveation);
 	writer.writeKey(Key::vrFoveationDynamic, vr.foveationDynamic);
+	writer.writeKey(Key::vrSharpening, vr.sharpening);
 	writer.writeKey(Key::vrSpriteSizeLimit, vr.spriteSizeLimit);
 
 	// key
@@ -945,6 +948,7 @@ bool Config::init(const fs::path & file) {
 	vr.refreshRate = std::max(reader.getKey(Section::VR, Key::vrRefreshRate, Default::vrRefreshRate), 0);
 	vr.foveation = glm::clamp(reader.getKey(Section::VR, Key::vrFoveation, Default::vrFoveation), 0, 3);
 	vr.foveationDynamic = reader.getKey(Section::VR, Key::vrFoveationDynamic, Default::vrFoveationDynamic);
+	vr.sharpening = glm::clamp(reader.getKey(Section::VR, Key::vrSharpening, Default::vrSharpening), 0, 2);
 	float vrSpriteSizeLimit = reader.getKey(Section::VR, Key::vrSpriteSizeLimit, Default::vrSpriteSizeLimit);
 	vr.spriteSizeLimit = glm::clamp(vrSpriteSizeLimit, 0.f, 1.f);
 
