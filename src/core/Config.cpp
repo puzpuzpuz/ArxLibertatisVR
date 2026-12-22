@@ -207,7 +207,8 @@ constexpr const float
 	vrHandOffsetZ = 0.07f,
 	vrBodyOffset = 0.22f,
 	vrBodyRadius = 0.3f,
-	vrThrowStrength = 1.f;
+	vrThrowStrength = 1.f,
+	vrSpriteSizeLimit = Standalone ? 0.16f : 0.f;
 
 constexpr const ActionKey actions[NUM_ACTION_KEY] = {
 	ActionKey(Keyboard::Key_Spacebar), // JUMP
@@ -400,7 +401,8 @@ constexpr const std::string_view
 	vrMSAASamples = "msaa_samples",
 	vrRefreshRate = "refresh_rate",
 	vrFoveation = "foveation",
-	vrFoveationDynamic = "foveation_dynamic";
+	vrFoveationDynamic = "foveation_dynamic",
+	vrSpriteSizeLimit = "sprite_size_limit";
 
 // Input key options
 constexpr const std::string_view actions[NUM_ACTION_KEY] = {
@@ -729,6 +731,7 @@ bool Config::save() {
 	writer.writeKey(Key::vrRefreshRate, vr.refreshRate);
 	writer.writeKey(Key::vrFoveation, vr.foveation);
 	writer.writeKey(Key::vrFoveationDynamic, vr.foveationDynamic);
+	writer.writeKey(Key::vrSpriteSizeLimit, vr.spriteSizeLimit);
 
 	// key
 	writer.beginSection(Section::Key);
@@ -942,6 +945,8 @@ bool Config::init(const fs::path & file) {
 	vr.refreshRate = std::max(reader.getKey(Section::VR, Key::vrRefreshRate, Default::vrRefreshRate), 0);
 	vr.foveation = glm::clamp(reader.getKey(Section::VR, Key::vrFoveation, Default::vrFoveation), 0, 3);
 	vr.foveationDynamic = reader.getKey(Section::VR, Key::vrFoveationDynamic, Default::vrFoveationDynamic);
+	float vrSpriteSizeLimit = reader.getKey(Section::VR, Key::vrSpriteSizeLimit, Default::vrSpriteSizeLimit);
+	vr.spriteSizeLimit = glm::clamp(vrSpriteSizeLimit, 0.f, 1.f);
 
 	// Get action key settings
 	for(size_t i = 0; i < NUM_ACTION_KEY; i++) {
