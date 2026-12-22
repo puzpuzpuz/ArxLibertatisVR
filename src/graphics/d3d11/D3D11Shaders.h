@@ -440,165 +440,8 @@ float3 decodeNormal(float2 e) {
 
 )HLSL"
 R"HLSL(
-#ifdef SIMPLE_SHADER
-#ifdef NO_ALPHA_TEST
-[earlydepthstencil]
-#endif
-PSOutput psMain(PSInput input) {
-	half4_t color = input.color;
-	[branch] if(stages[0].z != 0) {
-		half4_t texel0 = half4_t(texture0.Sample(sampler0, input.uv0));
-		color = combine(stages[0], color, texel0);
-	}
-	#ifndef NO_ALPHA_TEST
-	if(color.a <= half_t(fogParams.w)) {
-		discard;
-	}
-	#endif
-	if(fogParams.z != 0) {
-		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
-		half3_t fogRgb = half3_t(fogColor.rgb);
-		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
-	}
-	PSOutput o;
-	o.color = OUTPUT_COLOR(color);
-	return o;
-}
-#elif defined(WORLD_RELIEF_SHADER)
-[earlydepthstencil]
-PSOutput psMain(PSInput input) {
-
-	half4_t color = input.color;
-
-	// Gradients must be computed outside of flow control
-	float2 dx0 = ddx(input.uv0), dy0 = ddy(input.uv0);
-	float3 worldDx = ddx(input.world), worldDy = ddy(input.world);
-
-	// The vertex color holds the static lighting
-	float normalLength = dot(input.normal, input.normal);
-	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
-	bool relief = normalLength > 0.01 && stages[0].w != 0;
-
-	float viewDist2 = dot(input.view, input.view);
-	float invViewDist = rsqrt(max(viewDist2, 1e-8));
-	float viewDistance = viewDist2 * invViewDist;
-	float3 viewDir = input.view * invViewDist;
-
-	float2 uv0 = input.uv0;
-
-	[branch] if(relief && (reliefParams.y > 0 || reliefParams.x > 0)) {
-		// Tangent frame from screen-space derivatives
-		float3 dp2perp = cross(worldDy, normal);
-		float3 dp1perp = cross(normal, worldDx);
-		float3 gradU = dp2perp * dx0.x + dp1perp * dy0.x;
-		float3 gradV = dp2perp * dx0.y + dp1perp * dy0.y;
-
-		bool hasReliefSample = false;
-		half4_t cachedRelief = half4_t(0.5, 0.5, 0.5, 1);
-
-		// Parallax occlusion mapping: march the view ray through the height field below the surface
-		[branch] if(reliefParams.y > 0) {
-			float det = dot(worldDx, dp2perp);
-			float cosView = dot(viewDir, normal);
-			float fade = saturate((ParallaxFadeEnd - viewDistance) / (ParallaxFadeEnd - ParallaxFadeStart));
-			float uvPerWorld = sqrt(length(gradU) * length(gradV)) / max(abs(det), 1e-20);
-			[branch] if(cosView > 0.05 && fade > 0 && abs(det) > 1e-20 && uvPerWorld > 0) {
-				float depth = reliefParams.y * fade / uvPerWorld;
-				float2 offset = -float2(dot(gradU, viewDir), dot(gradV, viewDir)) / det * (depth / max(cosView, 0.2));
-				#ifdef MOBILE_RELIEF
-				uv0 = parallaxMobile(uv0, offset, dx0, dy0);
-				#else
-				int steps = int(lerp(PomLinearMax, PomLinearMin, saturate(cosView)));
-				float stepSize = 1.0 / steps;
-				float2 uv = uv0 - offset * 0.5;
-				float2 delta = offset * stepSize;
-				float layer = 0;
-				half4_t reliefSample = half4_t(reliefMap.SampleGrad(sampler0, uv, dx0, dy0));
-				float surface = 1 - float(reliefSample.b);
-				float2 previousUV = uv;
-				[loop] for(int i = 0; i < steps && layer < surface; i++) {
-					previousUV = uv;
-					uv += delta;
-					layer += stepSize;
-					reliefSample = half4_t(reliefMap.SampleGrad(sampler0, uv, dx0, dy0));
-					surface = 1 - float(reliefSample.b);
-				}
-				float2 startUV = previousUV;
-				float startLayer = layer - stepSize;
-				float2 endUV = uv;
-				float endLayer = layer;
-				[unroll] for(int j = 0; j < PomBinarySteps; j++) {
-					float2 middleUV = (startUV + endUV) * 0.5;
-					float middleLayer = (startLayer + endLayer) * 0.5;
-					reliefSample = half4_t(reliefMap.SampleGrad(sampler0, middleUV, dx0, dy0));
-					if(middleLayer < 1 - float(reliefSample.b)) {
-						startUV = middleUV;
-						startLayer = middleLayer;
-					} else {
-						endUV = middleUV;
-						endLayer = middleLayer;
-					}
-				}
-				uv0 = (startUV + endUV) * 0.5;
-				cachedRelief = reliefSample;
-				hasReliefSample = true;
-				#endif
-			}
-		}
-
-		// Bumped normal for the lighting and highlights, reusing the final POM tap when available
-		[branch] if(reliefParams.x > 0) {
-			float scale = rsqrt(max(max(dot(gradU, gradU), dot(gradV, gradV)), 1e-20));
-			half4_t reliefData = cachedRelief;
-			[branch] if(!hasReliefSample) {
-				reliefData = half4_t(reliefMap.SampleGrad(sampler0, uv0, dx0, dy0));
-			}
-			float2 slope = (float2(reliefData.rg) * 2 - 1) * reliefParams.x;
-			float3 bumped = normalize(normal - (gradU * slope.x + gradV * slope.y) * scale);
-			if(all(isfinite(bumped))) {
-				normal = bumped;
-			}
-		}
-	}
-
-	// Dynamic lights and Blinn-Phong highlights
-	half3_t dynamicLight = half3_t(0, 0, 0);
-	half3_t specular = half3_t(0, 0, 0);
-	bool shiny = specularParams.x > 0 && lightCount.z > 0;
-	[branch] if((lightCount.x > 0 || shiny) && normalLength > 0.01) {
-		int diffuseCount = lightCount.x;
-		pixelLighting(input.world, normal, viewDir, diffuseCount, shiny ? lightCount.z : diffuseCount,
-		              shiny ? specularParams.y : 0, dynamicLight, specular);
-		specular *= half_t(specularParams.x);
-		color.rgb = saturate(color.rgb + dynamicLight);
-	}
-
-	half4_t texel0 = half4_t(1, 1, 1, 1);
-	[branch] if(stages[0].z != 0) {
-		texel0 = half4_t(texture0.SampleGrad(sampler0, uv0, dx0, dy0));
-		color = combine(stages[0], color, texel0);
-	}
-
-	// Metals tint the highlights with their color, darker parts of other surfaces are less shiny
-	[branch] if(any(specular > half_t(0))) {
-		half_t luminance = dot(texel0.rgb, half3_t(0.299, 0.587, 0.114));
-		half3_t tint = lerp(saturate(luminance * half_t(2)).xxx, texel0.rgb * half_t(1.5), half_t(specularParams.z));
-		color.rgb = saturate(color.rgb + specular * tint);
-	}
-
-	if(fogParams.z != 0) {
-		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
-		half3_t fogRgb = half3_t(fogColor.rgb);
-		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
-	}
-
-	PSOutput o;
-	o.color = OUTPUT_COLOR(color);
-	return o;
-}
-)HLSL" // MSVC limits the length of a single string literal
-R"HLSL(
-#else
+// The specialized variants of the Vulkan renderer are in vulkanShaderSource
+#if !defined(SIMPLE_SHADER) && !defined(WORLD_RELIEF_SHADER)
 PSOutput psMain(PSInput input
 #ifdef SAMPLE_SHADING
                 , uint sampleIndex : SV_SampleIndex
@@ -1730,6 +1573,169 @@ float2 parallaxMobile(float2 uv0, float2 offset, float2 dx0, float2 dy0) {
 	return uv - delta * saturate(above / min(above - previous, -1e-4));
 }
 #endif
+
+)HLSL" // MSVC limits the length of a single string literal
+R"HLSL(
+#ifdef SIMPLE_SHADER
+#ifdef NO_ALPHA_TEST
+[earlydepthstencil]
+#endif
+PSOutput psMain(PSInput input) {
+	half4_t color = input.color;
+	[branch] if(stages[0].z != 0) {
+		half4_t texel0 = half4_t(texture0.Sample(sampler0, input.uv0));
+		color = combine(stages[0], color, texel0);
+	}
+	#ifndef NO_ALPHA_TEST
+	if(color.a <= half_t(fogParams.w)) {
+		discard;
+	}
+	#endif
+	if(fogParams.z != 0) {
+		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
+		half3_t fogRgb = half3_t(fogColor.rgb);
+		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
+	}
+	PSOutput o;
+	o.color = OUTPUT_COLOR(color);
+	return o;
+}
+#elif defined(WORLD_RELIEF_SHADER)
+[earlydepthstencil]
+PSOutput psMain(PSInput input) {
+
+	half4_t color = input.color;
+
+	// Gradients must be computed outside of flow control
+	float2 dx0 = ddx(input.uv0), dy0 = ddy(input.uv0);
+	float3 worldDx = ddx(input.world), worldDy = ddy(input.world);
+
+	// The vertex color holds the static lighting
+	float normalLength = dot(input.normal, input.normal);
+	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
+	bool relief = normalLength > 0.01 && stages[0].w != 0;
+
+	float viewDist2 = dot(input.view, input.view);
+	float invViewDist = rsqrt(max(viewDist2, 1e-8));
+	float viewDistance = viewDist2 * invViewDist;
+	float3 viewDir = input.view * invViewDist;
+
+	float2 uv0 = input.uv0;
+
+	[branch] if(relief && (reliefParams.y > 0 || reliefParams.x > 0)) {
+		// Tangent frame from screen-space derivatives
+		float3 dp2perp = cross(worldDy, normal);
+		float3 dp1perp = cross(normal, worldDx);
+		float3 gradU = dp2perp * dx0.x + dp1perp * dy0.x;
+		float3 gradV = dp2perp * dx0.y + dp1perp * dy0.y;
+
+		bool hasReliefSample = false;
+		half4_t cachedRelief = half4_t(0.5, 0.5, 0.5, 1);
+
+		// Parallax occlusion mapping: march the view ray through the height field below the surface
+		[branch] if(reliefParams.y > 0) {
+			float det = dot(worldDx, dp2perp);
+			float cosView = dot(viewDir, normal);
+			float fade = saturate((ParallaxFadeEnd - viewDistance) / (ParallaxFadeEnd - ParallaxFadeStart));
+			float uvPerWorld = sqrt(length(gradU) * length(gradV)) / max(abs(det), 1e-20);
+			[branch] if(cosView > 0.05 && fade > 0 && abs(det) > 1e-20 && uvPerWorld > 0) {
+				float depth = reliefParams.y * fade / uvPerWorld;
+				float2 offset = -float2(dot(gradU, viewDir), dot(gradV, viewDir)) / det * (depth / max(cosView, 0.2));
+				#ifdef MOBILE_RELIEF
+				uv0 = parallaxMobile(uv0, offset, dx0, dy0);
+				#else
+				int steps = int(lerp(PomLinearMax, PomLinearMin, saturate(cosView)));
+				float stepSize = 1.0 / steps;
+				float2 uv = uv0 - offset * 0.5;
+				float2 delta = offset * stepSize;
+				float layer = 0;
+				half4_t reliefSample = half4_t(reliefMap.SampleGrad(sampler0, uv, dx0, dy0));
+				float surface = 1 - float(reliefSample.b);
+				float2 previousUV = uv;
+				[loop] for(int i = 0; i < steps && layer < surface; i++) {
+					previousUV = uv;
+					uv += delta;
+					layer += stepSize;
+					reliefSample = half4_t(reliefMap.SampleGrad(sampler0, uv, dx0, dy0));
+					surface = 1 - float(reliefSample.b);
+				}
+				float2 startUV = previousUV;
+				float startLayer = layer - stepSize;
+				float2 endUV = uv;
+				float endLayer = layer;
+				[unroll] for(int j = 0; j < PomBinarySteps; j++) {
+					float2 middleUV = (startUV + endUV) * 0.5;
+					float middleLayer = (startLayer + endLayer) * 0.5;
+					reliefSample = half4_t(reliefMap.SampleGrad(sampler0, middleUV, dx0, dy0));
+					if(middleLayer < 1 - float(reliefSample.b)) {
+						startUV = middleUV;
+						startLayer = middleLayer;
+					} else {
+						endUV = middleUV;
+						endLayer = middleLayer;
+					}
+				}
+				uv0 = (startUV + endUV) * 0.5;
+				cachedRelief = reliefSample;
+				hasReliefSample = true;
+				#endif
+			}
+		}
+
+		// Bumped normal for the lighting and highlights, reusing the final POM tap when available
+		[branch] if(reliefParams.x > 0) {
+			float scale = rsqrt(max(max(dot(gradU, gradU), dot(gradV, gradV)), 1e-20));
+			half4_t reliefData = cachedRelief;
+			[branch] if(!hasReliefSample) {
+				reliefData = half4_t(reliefMap.SampleGrad(sampler0, uv0, dx0, dy0));
+			}
+			float2 slope = (float2(reliefData.rg) * 2 - 1) * reliefParams.x;
+			float3 bumped = normalize(normal - (gradU * slope.x + gradV * slope.y) * scale);
+			if(all(isfinite(bumped))) {
+				normal = bumped;
+			}
+		}
+	}
+
+	// Dynamic lights and Blinn-Phong highlights
+	half3_t dynamicLight = half3_t(0, 0, 0);
+	half3_t specular = half3_t(0, 0, 0);
+	bool shiny = specularParams.x > 0 && lightCount.z > 0;
+	[branch] if((lightCount.x > 0 || shiny) && normalLength > 0.01) {
+		int diffuseCount = lightCount.x;
+		pixelLighting(input.world, normal, viewDir, diffuseCount, shiny ? lightCount.z : diffuseCount,
+		              shiny ? specularParams.y : 0, dynamicLight, specular);
+		specular *= half_t(specularParams.x);
+		color.rgb = saturate(color.rgb + dynamicLight);
+	}
+
+	half4_t texel0 = half4_t(1, 1, 1, 1);
+	[branch] if(stages[0].z != 0) {
+		texel0 = half4_t(texture0.SampleGrad(sampler0, uv0, dx0, dy0));
+		color = combine(stages[0], color, texel0);
+	}
+
+	// Metals tint the highlights with their color, darker parts of other surfaces are less shiny
+	[branch] if(any(specular > half_t(0))) {
+		half_t luminance = dot(texel0.rgb, half3_t(0.299, 0.587, 0.114));
+		half3_t tint = lerp(saturate(luminance * half_t(2)).xxx, texel0.rgb * half_t(1.5), half_t(specularParams.z));
+		color.rgb = saturate(color.rgb + specular * tint);
+	}
+
+	if(fogParams.z != 0) {
+		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
+		half3_t fogRgb = half3_t(fogColor.rgb);
+		color.rgb = fogRgb + (color.rgb - fogRgb) * f;
+	}
+
+	PSOutput o;
+	o.color = OUTPUT_COLOR(color);
+	return o;
+}
+#endif
+
+)HLSL"
+R"HLSL(
 
 struct BlitMultiviewOutput {
 	float4 position : SV_Position;
