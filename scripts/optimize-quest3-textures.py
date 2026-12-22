@@ -13,7 +13,8 @@ automatically:
       * Opaque textures -> GL_RGB  + ASTC 6x6 (3.56 bpp, 9x smaller than RGBA8)
       * Alpha textures  -> GL_RGBA + ASTC 4x4 (8.00 bpp, 4x smaller than RGBA8)
   - Optionally pre-bakes 256x256 ASTC .relief.ktx sidecar maps matching psNormalMap for 3D textures
-  - Copies non-texture mod assets (e.g. updated .ftl models) into the output directory
+  - Copies non-texture mod assets (e.g. updated .ftl models) into the output directory, keeping models and
+    precomputed scenes in game/ where the engine looks for them
 """
 
 import argparse
@@ -78,6 +79,10 @@ NO_COLOR_KEY_PREFIXES = (
 )
 
 
+# Only loaded from below game/ (see ARX_FTL_Load() and FastSceneLoad()), all other assets from below graph/ or misc/
+GAME_DIR_EXTS = (".ftl", ".fts")
+
+
 def is_ui_icon(rel_stem: str) -> bool:
     """True for UI / item icon textures (including graph/obj3d/interactive/.../*[icon])."""
     return rel_stem.endswith("[icon]")
@@ -106,7 +111,12 @@ def find_astcenc(explicit_path: str | None) -> str:
 
 
 def normalize_game_relpath(raw_path: str) -> str | None:
-    """Strip wrapper directories like arx_enhanced/ or game/ and normalize to lowercase POSIX path."""
+    """
+    Strip wrapper directories like arx_enhanced/ and normalize to the lowercase POSIX path the engine loads the file from.
+
+    Models and precomputed scenes belong into game/graph/, also if they are in graph/ in the input: that is where
+    earlier versions of this script put them, and the engine silently ignores them there.
+    """
     p = raw_path.replace("\\", "/").strip("/")
     if not p:
         return None
@@ -123,7 +133,10 @@ def normalize_game_relpath(raw_path: str) -> str | None:
     # Find root game folder (graph/ or misc/)
     for idx, seg in enumerate(lower_parts):
         if seg in ("graph", "misc"):
-            return "/".join(lower_parts[idx:])
+            rel = "/".join(lower_parts[idx:])
+            if seg == "graph" and rel.endswith(GAME_DIR_EXTS):
+                return f"game/{rel}"
+            return rel
     return None
 
 
