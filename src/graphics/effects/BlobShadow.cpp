@@ -36,6 +36,10 @@
 
 static std::vector<TexturedVertex> g_shadowBatch;
 
+// Part of the blob shadow that stays under objects lit by a light with dynamic shadows: nothing checks if the light
+// really reaches the floor, objects behind a wall or on a surface without dynamic shadows would seem to float
+static const float MinBlobShadow = 0.35f;
+
 static void addShadowBlob(const Entity & entity, Vec3f pos, float scale, bool isGroup, float factor) {
 	
 	EERIEPOLY * ep = CheckInPoly(pos);
@@ -101,10 +105,11 @@ void ARXDRAW_DrawInterShadows() {
 			continue;
 		}
 		
-		// Objects lit by a light with dynamic shadows do not need another one
-		float factor = 1.f - getDynamicShadowStrength(entity.pos);
-		if(factor < 0.02f) {
-			continue;
+		// Objects lit by a light with dynamic shadows only need a weak one, except for invisible objects, which do not cast
+		// dynamic shadows
+		float factor = 1.f;
+		if(entity.invisibility <= 0.f) {
+			factor -= (1.f - MinBlobShadow) * getDynamicShadowStrength(entity.pos);
 		}
 
 		if(entity.obj->grouplist.size() > 1) {

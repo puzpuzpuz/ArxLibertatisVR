@@ -1050,7 +1050,9 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	                         && psConstants.material[0] == 0.f
 	                         && psConstants.effect[1] == 0.f && psConstants.effect[2] == 0.f
 	                         && psConstants.effect[3] == 0.f);
-	bool useSimple = (noSpecialEffects
+	// Also with all other surface effects off: the blob shadows fade where the lights cast dynamic shadows
+	bool worldShadows = (noSpecialEffects && opaqueWorld && alphaTest == TestNone && prepareWorldShadows());
+	bool useSimple = (noSpecialEffects && !worldShadows
 	                  && psConstants.stages[0][3] == 0
 	                  && psConstants.specular[0] == 0.f
 	                  && !(m_pixelLighting && opaqueWorld));
@@ -1060,7 +1062,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
 	} else if(useWorldRelief) {
-		state.shaderVariant = prepareWorldShadows() ? ShaderWorldReliefShadow : ShaderWorldRelief;
+		state.shaderVariant = worldShadows ? ShaderWorldReliefShadow : ShaderWorldRelief;
 	} else if(useModel) {
 		state.shaderVariant = ShaderModel;
 	} else {

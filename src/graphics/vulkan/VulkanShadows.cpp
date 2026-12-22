@@ -255,6 +255,9 @@ bool VulkanRenderer::createShadowPipelines() {
 
 	bool success = (vertexShader && pixelShader);
 	for(uint32_t i = 0; success && i < std::size(m_shadowPipelines); i++) {
+		if(m_shadowPipelines[i]) {
+			continue; // From an earlier call that failed later
+		}
 		// The first one only writes depth, the second one also drops the triangles around the light
 		info.stageCount = i + 1;
 		success = vkCreateGraphicsPipelines(m_device, m_pipelineCache, 1, &info, nullptr, &m_shadowPipelines[i])
@@ -506,8 +509,9 @@ bool VulkanRenderer::isInShadowLightRange(const Vec3f & center, float radius) co
 
 void VulkanRenderer::addShadowCasters(const Vec3f * vertices, size_t count) {
 
+	// The stereo scene stays bound after endScene(): the book held in VR is drawn there
 	count -= count % 3;
-	if(!m_drawingScene || m_shadowLights.empty() || !vertices || count == 0) {
+	if((!m_drawingScene && !m_inScene) || m_shadowLights.empty() || !vertices || count == 0) {
 		return;
 	}
 
@@ -735,6 +739,10 @@ bool VulkanRenderer::recordShadowMaps() {
 				angle += 0.05f; // The filter reaches a bit further
 			}
 			cosine = (around || angle >= glm::pi<float>()) ? -2.f : std::cos(angle);
+			if(around) {
+				// Not normalized: with more than two models it can be long enough to fail the test for all directions
+				axis = Vec3f(0.f);
+			}
 		}
 
 		// The world's shadows of baked lights are in the static lighting

@@ -1629,8 +1629,8 @@ void ARX_SCENE_Update() {
 
 	TreatBackgroundDynlights();
 	PrecalcDynamicLighting(camPos, camDepth);
-	UploadPixelLights();
 	UploadShadowLights();
+	UploadPixelLights(); // Prefers the lights with shadows
 
 	g_tiles->resetActiveTiles();
 	
