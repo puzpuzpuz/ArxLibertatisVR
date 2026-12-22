@@ -1533,6 +1533,16 @@ float4 psShadow(float4 position : SV_Position) : SV_Target {
  */
 [[maybe_unused]] static const char vulkanShaderSource[] = R"HLSL(
 
+/*
+ * Interleaved gradient noise of up to half a step of an 8-bit color, added before the color is rounded: smooth
+ * gradients in dark scenes get invisible noise instead of bands. The color grading brightens dark colors and would
+ * spread the bands of the scene, so both the scene and the graded image are dithered.
+ */
+half3_t dither(half3_t color, float2 pixel) {
+	float noise = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+	return color + half_t((noise - 0.5) * (0.98 / 255));
+}
+
 Texture2DArray texture0Array : register(t0);
 Texture2DArray texture1Array : register(t1);
 [[vk::input_attachment_index(0)]]
@@ -1729,6 +1739,7 @@ PSOutput psMain(PSInput input) {
 	}
 
 	PSOutput o;
+	color.rgb = dither(color.rgb, input.position.xy);
 	o.color = OUTPUT_COLOR(color);
 	return o;
 }
@@ -1819,22 +1830,26 @@ half3_t sampleFusedBloomArray(float2 uv, uint viewIndex) {
 half4_t psBlitBloomArray(BlitMultiviewOutput input) : SV_Target {
 	half3_t color = half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb);
 	color = saturate(color + sampleFusedBloomArray(input.uv, input.viewIndex));
-	return half4_t(color, half_t(1));
+	return half4_t(dither(color, input.position.xy), half_t(1));
+}
+
+half4_t ditheredGrading(half3_t color, float2 uv, float2 pixel) {
+	return half4_t(dither(applyColorGrading(color, uv).rgb, pixel), half_t(1));
 }
 
 half4_t psColorGradingArray(BlitMultiviewOutput input) : SV_Target {
-	return applyColorGrading(half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb),
-	                         input.uv);
+	return ditheredGrading(half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb),
+	                       input.uv, input.position.xy);
 }
 
 half4_t psColorGradingBloomArray(BlitMultiviewOutput input) : SV_Target {
 	half3_t color = half3_t(texture0Array.Sample(sampler0, float3(input.uv, float(input.viewIndex))).rgb);
 	color = saturate(color + sampleFusedBloomArray(input.uv, input.viewIndex));
-	return applyColorGrading(color, input.uv);
+	return ditheredGrading(color, input.uv, input.position.xy);
 }
 
 half4_t psColorGradingSubpass(BlitOutput input) : SV_Target {
-	return applyColorGrading(half3_t(subpassColor.SubpassLoad().rgb), input.uv);
+	return ditheredGrading(half3_t(subpassColor.SubpassLoad().rgb), input.uv, input.position.xy);
 }
 
 )HLSL";
