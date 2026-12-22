@@ -53,7 +53,8 @@ const int MeshSmoothingMaxSegments = 4;
 /*!
  * Number of segments each edge is split into for a smoothing level (0 = off to 3) and a distance
  *
- * Models with many faces are already round and are not split, they only get the smooth normals.
+ * On standalone headsets models with many faces are not split as they are already round, they only get the
+ * smooth normals.
  */
 int meshSmoothingSegments(int level, float distance, size_t faceCount);
 
