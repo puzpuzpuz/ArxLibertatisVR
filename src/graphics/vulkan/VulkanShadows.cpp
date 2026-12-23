@@ -655,8 +655,9 @@ bool VulkanRenderer::recordShadowMaps() {
 			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 			vkBeginCommandBuffer(commands, &begin);
 			if(frame.timestamps) {
-				vkCmdResetQueryPool(commands, frame.timestamps, 2, 2);
+				vkCmdResetQueryPool(commands, frame.timestamps, 2, 1);
 				vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, frame.timestamps, 2);
+				frame.timedShadows = true;
 			}
 			// Negative height: the y axis points up in clip space like in OpenGL and Direct3D
 			float size = float(m_shadowMapSize);
@@ -827,10 +828,6 @@ bool VulkanRenderer::recordShadowMaps() {
 	m_shadowCasterBatches.clear();
 
 	if(recording) {
-		if(frame.timestamps) {
-			vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, frame.timestamps, 3);
-			frame.timedShadows = true;
-		}
 		vkEndCommandBuffer(commands);
 	}
 

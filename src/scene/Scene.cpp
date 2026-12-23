@@ -1420,9 +1420,7 @@ static void BackgroundRenderOpaque(RoomHandle roomIndex, bool alphaCutout) {
 	ARX_PROFILE_FUNC();
 	
 	Room & room = g_rooms->rooms[roomIndex];
-	#ifdef __ANDROID__
-	bool uploadedRoomLights = false;
-	#endif
+	bool preparedRoom = false;
 	
 	for(TextureContainer & material : util::dereference(room.ppTextureContainer)) {
 		
@@ -1436,14 +1434,14 @@ static void BackgroundRenderOpaque(RoomHandle roomIndex, bool alphaCutout) {
 			continue;
 		}
 		
-		#ifdef __ANDROID__
-		if(!uploadedRoomLights) {
+		if(!preparedRoom) {
+			#ifdef __ANDROID__
 			UploadRoomPixelLights(roomIndex);
+			#endif
 			GRenderer->setWorldBounds(room.hasBounds ? &room.boundsMin : nullptr,
 			                          room.hasBounds ? &room.boundsMax : nullptr);
-			uploadedRoomLights = true;
+			preparedRoom = true;
 		}
-		#endif
 		
 		GRenderer->SetTexture(0, &material);
 		
@@ -1675,8 +1673,8 @@ void ARX_SCENE_Render() {
 		}
 		#ifdef __ANDROID__
 		RestoreScenePixelLights();
-		GRenderer->setWorldBounds(nullptr, nullptr);
 		#endif
+		GRenderer->setWorldBounds(nullptr, nullptr);
 	}
 	
 	// Dynamic shadows replace the blob shadows, or fade them where both are drawn, see ARXDRAW_DrawInterShadows()

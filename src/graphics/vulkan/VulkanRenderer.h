@@ -471,9 +471,9 @@ private:
 		std::vector<VkDescriptorPool> descriptorPools;
 		size_t descriptorPool = 0;
 		std::vector<FrameConstantsSet> constantsSets;
-		VkQueryPool timestamps = VK_NULL_HANDLE; //!< Start and end of both command buffers
+		VkQueryPool timestamps = VK_NULL_HANDLE; //!< Start and end of the command buffer, and start of shadowCommands
 		bool timed = false; //!< The submitted command buffer wrote both timestamps
-		bool timedShadows = false; //!< The same for the shadow command buffer
+		bool timedShadows = false; //!< shadowCommands wrote the start timestamp
 		std::vector<UploadBatch> uploads; //!< Submitted before the command buffer, recycled after its fence
 	};
 

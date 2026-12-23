@@ -847,7 +847,7 @@ bool VulkanRenderer::createFrames() {
 			for(Frame & frame : m_frames) {
 				VkQueryPoolCreateInfo queries = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
 				queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
-				queries.queryCount = 4;
+				queries.queryCount = 3;
 				if(!checkVk(vkCreateQueryPool(m_device, &queries, nullptr, &frame.timestamps), "vkCreateQueryPool")) {
 					m_timestampPeriod = 0.0;
 					break;
@@ -1644,16 +1644,12 @@ void VulkanRenderer::beginFrame() {
 	vkResetFences(m_device, 1, &frame.fence);
 
 	if(frame.timed) {
-		uint64_t timestamps[2];
-		if(vkGetQueryPoolResults(m_device, frame.timestamps, 0, 2, sizeof(timestamps), timestamps, sizeof(uint64_t),
+		uint64_t timestamps[3];
+		uint32_t count = frame.timedShadows ? 3u : 2u;
+		if(vkGetQueryPoolResults(m_device, frame.timestamps, 0, count, sizeof(timestamps), timestamps, sizeof(uint64_t),
 		                         VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-			uint64_t ticks = (timestamps[1] - timestamps[0]) & m_timestampMask;
-			m_stats.gpuMilliseconds += double(ticks) * m_timestampPeriod * 1e-6;
-		}
-		if(frame.timedShadows
-		   && vkGetQueryPoolResults(m_device, frame.timestamps, 2, 2, sizeof(timestamps), timestamps, sizeof(uint64_t),
-		                            VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-			uint64_t ticks = (timestamps[1] - timestamps[0]) & m_timestampMask;
+			uint64_t start = frame.timedShadows ? timestamps[2] : timestamps[0];
+			uint64_t ticks = (timestamps[1] - start) & m_timestampMask;
 			m_stats.gpuMilliseconds += double(ticks) * m_timestampPeriod * 1e-6;
 		}
 		frame.timed = false;

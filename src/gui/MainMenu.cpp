@@ -1848,6 +1848,7 @@ public:
 			cb->valueChanged = [](int pos, std::string_view /* string */) noexcept {
 				config.vr.sharpening = pos;
 			};
+			cb->setEnabled(g_vr && g_vr->supportsSharpening());
 			addCenter(std::move(cb));
 		}
 		#endif

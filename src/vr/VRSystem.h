@@ -131,6 +131,7 @@ private:
 public:
 
 	[[nodiscard]] bool isFrameActive() const { return m_frameActive; }
+	[[nodiscard]] bool supportsSharpening() const { return m_layerSettingsSupported; }
 	[[nodiscard]] Vec2i getEyeSize() const { return m_eyeSize; }
 	//! Timestamp shared by the located head and controller poses, for motion history.
 	[[nodiscard]] XrTime getTrackingTime() const { return m_displayTime; }

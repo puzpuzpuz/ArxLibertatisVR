@@ -114,11 +114,11 @@ static bool EERIECreateSprite(TexturedQuad & sprite, const Vec3f & in, float siz
 			faded.a *= fade;
 			color = Color(faded);
 		}
-		if(config.vr.spriteSizeLimit > 0.f) {
-			t = std::min(t, config.vr.spriteSizeLimit * 0.5f * float(std::min(g_size.width(), g_size.height())));
-		}
 	}
 	#endif
+	if(config.vr.spriteSizeLimit > 0.f) {
+		t = std::min(t, config.vr.spriteSizeLimit * 0.5f * float(std::min(g_size.width(), g_size.height())));
+	}
 
 	Vec3f p = Vec3f(out) / out.w;
 	if(p.x + t < g_size.left || p.x - t > g_size.right || p.y + t < g_size.top || p.y - t > g_size.bottom) {

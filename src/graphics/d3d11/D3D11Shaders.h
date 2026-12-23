@@ -176,13 +176,11 @@ struct PSOutput {
 
 #ifdef MULTIVIEW
 #define VS_VIEW_PARAM , uint viewIndex : SV_ViewID
-#define VS_VIEW_ARG , viewIndex
 #define VS_TRANSFORM vsViews[viewIndex].transform
 #define VS_CAMERA vsViews[viewIndex].camera
 #define VS_MODEL_TO_WORLD vsViews[viewIndex].modelToWorld
 #else
 #define VS_VIEW_PARAM
-#define VS_VIEW_ARG
 #define VS_TRANSFORM transform
 #define VS_CAMERA camera
 #define VS_MODEL_TO_WORLD modelToWorld
@@ -223,12 +221,21 @@ VSOutput vsWorld(float3 position : POSITION, half4_t color : COLOR, float2 uv : 
 
 VSOutput vsTL(float4 position : POSITION, half4_t color : COLOR, float2 uv : TEXCOORD0,
               float3 normal : NORMAL VS_VIEW_PARAM) {
-	float4 world = mul(VS_MODEL_TO_WORLD, position);
-	world.xyz /= world.w;
-	VSOutput o = vsWorld(world.xyz, color, uv, normal VS_VIEW_ARG);
 	float4 clip = mul(VS_TRANSFORM, position);
+	VSOutput o;
 	o.position = float4(clip.xy, (clip.z + clip.w) * 0.5, clip.w);
+	o.color = color;
+	o.uv0 = uv;
 	o.fog = clip.w;
+	o.world = float3(0, 0, 0);
+	o.normal = float3(0, 0, 0);
+	o.view = float3(0, 0, 0);
+	if(dot(normal, normal) > 0) {
+		float4 world = mul(VS_MODEL_TO_WORLD, position);
+		o.world = world.xyz / world.w;
+		o.normal = normal;
+		o.view = VS_CAMERA.xyz - o.world;
+	}
 	return o;
 }
 #else
@@ -1317,9 +1324,12 @@ half4_t applyColorGrading(half3_t color, float2 uv) {
 	return half4_t(saturate(color), half_t(1));
 }
 
+// Vulkan uses the dithered variant in vulkanShaderSource
+#ifndef __spirv__
 half4_t psColorGrading(BlitOutput input) : SV_Target {
 	return applyColorGrading(half3_t(texture0.Sample(sampler0, input.uv).rgb), input.uv);
 }
+#endif
 
 // Brightness of a texture mip level with bilinear filtering and clamping at the edges
 float coarseBrightness(float2 uv, int level) {
@@ -2072,6 +2082,10 @@ half4_t psBlitBloomArray(BlitMultiviewOutput input) : SV_Target {
 
 half4_t ditheredGrading(half3_t color, float2 uv, float2 pixel) {
 	return half4_t(dither(applyColorGrading(color, uv).rgb, pixel), half_t(1));
+}
+
+half4_t psColorGrading(BlitOutput input) : SV_Target {
+	return ditheredGrading(half3_t(texture0.Sample(sampler0, input.uv).rgb), input.uv, input.position.xy);
 }
 
 half4_t psColorGradingArray(BlitMultiviewOutput input) : SV_Target {
