@@ -840,6 +840,7 @@ private:
 	VkShaderModule m_pixelShaderWorldRelief;
 	VkShaderModule m_pixelShaderModel; //!< Opaque models with relief and highlights, without special materials
 	VkShaderModule m_pixelShaderWorldReliefShadow; //!< Samples the shadow maps
+	VkShaderModule m_pixelShaderWorldIce; //!< Opaque ice
 	VkShaderModule m_pixelShaderSampleShading;
 	VkDescriptorSetLayout m_constantsSetLayout;
 	VkDescriptorSetLayout m_materialSetLayout;
