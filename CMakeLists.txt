@@ -1436,6 +1436,8 @@ if(USE_VULKAN AND ARX_HAVE_SDL2)
 		spirv_shader(psWorldRelief Scene.hlsl psMain ps_6_0 SCENE_SET1=1 WORLD_RELIEF_SHADER=1 ${spirv_relief_defines})
 		spirv_shader(psWorldReliefShadow Scene.hlsl psMain ps_6_0 SCENE_SET1=1 WORLD_RELIEF_SHADER=1 WORLD_SHADOWS=1
 		             ${spirv_relief_defines})
+		spirv_shader(psWorldIce Scene.hlsl psMain ps_6_0 SCENE_SET1=1 WORLD_RELIEF_SHADER=1 WORLD_ICE=1
+		             ${spirv_relief_defines})
 		spirv_shader(vsShadowCube Scene.hlsl vsShadowCube vs_6_1 SHADOW_PASS=1)
 		spirv_shader(psShadowCube Scene.hlsl psShadowCube ps_6_0 SHADOW_PASS=1)
 		spirv_shader(psModel Scene.hlsl psMain ps_6_0 SCENE_SET1=1 WORLD_RELIEF_SHADER=1 MODEL_SHADER=1)

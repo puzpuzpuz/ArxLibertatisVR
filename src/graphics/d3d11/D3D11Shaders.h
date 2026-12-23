@@ -1846,6 +1846,9 @@ PSOutput psMain(PSInput input) {
 	return o;
 }
 #elif defined(WORLD_RELIEF_SHADER)
+/*
+ * Opaque world geometry, with WORLD_ICE also the look of ice (see psMain of the general shader in d3d11ShaderSource)
+ */
 [earlydepthstencil]
 PSOutput psMain(PSInput input) {
 
@@ -1858,10 +1861,12 @@ PSOutput psMain(PSInput input) {
 	// The vertex color holds the static lighting
 	float normalLength = dot(input.normal, input.normal);
 	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
-	#ifdef WORLD_SHADOWS
+	#if defined(WORLD_SHADOWS) || defined(WORLD_ICE)
 	float3 flatNormal = normal;
 	#endif
+	#ifndef WORLD_ICE
 	bool relief = normalLength > 0.01 && stages[0].w != 0;
+	#endif
 
 	float viewDist2 = dot(input.view, input.view);
 	float invViewDist = rsqrt(max(viewDist2, 1e-8));
@@ -1870,12 +1875,33 @@ PSOutput psMain(PSInput input) {
 
 	float2 uv0 = input.uv0;
 
-	[branch] if(relief && (reliefParams.y > 0 || reliefParams.x > 0)) {
+	#ifdef WORLD_ICE
+	// Ice also needs the tangent frame without a relief map, which leaves the relief parameters at zero
+	float2 innerOffset = float2(0, 0);
+	half_t innerStrength = half_t(0); // No deeper layer without a usable tangent frame, for example on glowing polygons
+	bool tangentFrame = normalLength > 0.01;
+	#else
+	bool tangentFrame = relief && (reliefParams.y > 0 || reliefParams.x > 0);
+	#endif
+	[branch] if(tangentFrame) {
 		// Tangent frame from screen-space derivatives
 		float3 dp2perp = cross(worldDy, normal);
 		float3 dp1perp = cross(normal, worldDx);
 		float3 gradU = dp2perp * dx0.x + dp1perp * dy0.x;
 		float3 gradV = dp2perp * dx0.y + dp1perp * dy0.y;
+
+		#ifdef WORLD_ICE
+		{
+			// Texture coordinate change to a deeper layer of the ice along the view ray
+			float det = dot(worldDx, dp2perp);
+			float uvPerWorld = sqrt(length(gradU) * length(gradV)) / max(abs(det), 1e-20);
+			[branch] if(abs(det) > 1e-20 && uvPerWorld > 0) {
+				innerOffset = -float2(dot(gradU, viewDir), dot(gradV, viewDir)) / det
+				              * (0.08 / uvPerWorld / max(dot(viewDir, normal), 0.25));
+				innerStrength = half_t(0.4);
+			}
+		}
+		#endif
 
 		bool hasReliefSample = false;
 		half4_t cachedRelief = half4_t(0.5, 0.5, 0.5, 1);
@@ -1971,6 +1997,40 @@ PSOutput psMain(PSInput input) {
 		texel0 = half4_t(texture0.SampleGrad(sampler0, uv0, dx0, dy0));
 		color = combine(stages[0], color, texel0);
 	}
+
+	#ifdef WORLD_ICE
+	{
+		// Only the icy (bluish, not brown earth) parts
+		half_t iceMask = smoothstep(half_t(-0.08), half_t(0.02), texel0.b - texel0.r) * half_t(effectParams.z);
+		// How much light the surface gets, from its color and its texture
+		half3_t luma = half3_t(0.299, 0.587, 0.114);
+		half_t lighting = clamp(dot(color.rgb, luma) / max(dot(texel0.rgb, luma), half_t(0.05)), half_t(0), half_t(2));
+		// A deeper layer of the ice seen through the surface
+		half_t innerBlend = innerStrength * iceMask;
+		[branch] if(innerBlend > half_t(0)) {
+			half3_t inner = half3_t(texture0.SampleGrad(sampler0, uv0 + innerOffset, dx0, dy0).rgb);
+			half3_t deep = inner * half3_t(0.35, 0.52, 0.7) * min(lighting, half_t(1));
+			color.rgb = lerp(color.rgb, deep, innerBlend);
+		}
+		// Cold tint
+		color.rgb *= lerp(half3_t(1, 1, 1), half3_t(0.75, 0.88, 1), half_t(0.6) * iceMask);
+		// Cold light at grazing angles, where ice reflects most
+		half_t fresnel = half_t(1) - half_t(saturate(dot(viewDir, flatNormal)));
+		fresnel *= fresnel;
+		fresnel *= fresnel;
+		color.rgb += half3_t(0.35, 0.5, 0.65) * (fresnel * half_t(0.08) * iceMask * saturate(lighting));
+		// Frost twinkles as the view moves, close by only. The hash needs full precision.
+		[branch] if(viewDistance < 800) {
+			float3 cell = floor(input.world * 0.5 + viewDir * 6);
+			float hash = frac(sin(dot(cell, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+			color.rgb += half_t(step(0.997, hash)) * (half_t(0.25) * iceMask * half_t(1 - viewDistance / 800)
+			                                           * saturate(lighting * half_t(2)));
+		}
+		color.rgb = saturate(color.rgb);
+		// The earth between the ice is not shiny
+		specular *= lerp(half_t(0.3), half_t(1), iceMask);
+	}
+	#endif
 
 	// Metals tint the highlights with their color, darker parts of other surfaces are less shiny
 	[branch] if(any(specular > half_t(0))) {

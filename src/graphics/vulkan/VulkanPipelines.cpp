@@ -59,6 +59,7 @@
 #include "psSimple.h"
 #include "psCutout.h"
 #include "psWorldRelief.h"
+#include "psWorldIce.h"
 #include "psWorldReliefShadow.h"
 #include "psModel.h"
 #include "psMainSampleShading.h"
@@ -162,8 +163,10 @@ enum ShaderVariant : unsigned {
 	ShaderCutout = 2,
 	ShaderWorldRelief = 3,
 	ShaderModel = 4,
-	ShaderWorldReliefShadow = 5
+	ShaderWorldReliefShadow = 5,
+	ShaderWorldIce = 6
 };
+static_assert(ShaderWorldIce < 8, "ShaderVariant must fit in the 3 bits packed by PipelineState::key()");
 
 struct PipelineState {
 
@@ -323,10 +326,11 @@ bool VulkanRenderer::createPipelineResources() {
 	m_pixelShaderModel = createShaderModule(m_device, spirv_psModel, sizeof(spirv_psModel), "psModel");
 	m_pixelShaderWorldReliefShadow = createShaderModule(m_device, spirv_psWorldReliefShadow,
 	                                                    sizeof(spirv_psWorldReliefShadow), "psWorldReliefShadow");
+	m_pixelShaderWorldIce = createShaderModule(m_device, spirv_psWorldIce, sizeof(spirv_psWorldIce), "psWorldIce");
 	if(!m_vertexShaders[VertexTL] || !m_vertexShaders[VertexWorld] || !m_vertexShaders[VertexWorld3]
 	   || !m_vertexShadersSimple[VertexTL] || !m_vertexShadersSimple[VertexWorld] || !m_vertexShaderWorldRelief
 	   || !m_pixelShader || !m_pixelShaderSimple || !m_pixelShaderCutout || !m_pixelShaderWorldRelief
-	   || !m_vertexShaderModel || !m_pixelShaderModel) {
+	   || !m_vertexShaderModel || !m_pixelShaderModel || !m_pixelShaderWorldIce) {
 		return false;
 	}
 	m_blitVertexShader = createShaderModule(m_device, spirv_vsBlit, sizeof(spirv_vsBlit), "vsBlit");
@@ -606,6 +610,8 @@ void VulkanRenderer::releasePipelineResources() {
 	m_pixelShaderModel = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderWorldReliefShadow, nullptr);
 	m_pixelShaderWorldReliefShadow = VK_NULL_HANDLE;
+	vkDestroyShaderModule(m_device, m_pixelShaderWorldIce, nullptr);
+	m_pixelShaderWorldIce = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderSampleShading, nullptr);
 	m_pixelShaderSampleShading = VK_NULL_HANDLE;
 
@@ -627,7 +633,8 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	static const char * const vertexEntries[VertexTypeCount] = { "vsTL", "vsWorld", "vsWorld3" };
 	bool simpleShader = (state.shaderVariant == ShaderSimple || state.shaderVariant == ShaderCutout);
 	arx_assert(!simpleShader || state.vertexType != VertexWorld3);
-	bool worldRelief = (state.shaderVariant == ShaderWorldRelief || state.shaderVariant == ShaderWorldReliefShadow);
+	bool worldRelief = (state.shaderVariant == ShaderWorldRelief || state.shaderVariant == ShaderWorldReliefShadow
+	                    || state.shaderVariant == ShaderWorldIce);
 	arx_assert(!worldRelief || state.vertexType == VertexWorld);
 	arx_assert(state.shaderVariant != ShaderModel || state.vertexType == VertexTL);
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -649,6 +656,7 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 		case ShaderWorldRelief: stages[1].module = m_pixelShaderWorldRelief; break;
 		case ShaderModel: stages[1].module = m_pixelShaderModel; break;
 		case ShaderWorldReliefShadow: stages[1].module = m_pixelShaderWorldReliefShadow; break;
+		case ShaderWorldIce: stages[1].module = m_pixelShaderWorldIce; break;
 		default: stages[1].module = state.sampleShading ? m_pixelShaderSampleShading : m_pixelShader; break;
 	}
 	stages[1].pName = "psMain";
@@ -961,8 +969,10 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 			}
 		}
 
-		// Highlights from the material of the main texture
-		if((opaqueWorld || (type == VertexTL && m_drawingScene)) && m_specularStrength > 0.f) {
+		// Highlights from the material of the main texture. Sprites, decals and other effects have no normals: they
+		// never show highlights, but would need the general pixel shader for them.
+		bool model = (type == VertexTL && m_modelBatch && m_drawingScene);
+		if((opaqueWorld || model) && m_specularStrength > 0.f) {
 			psConstants.specular[0] = material.strength * m_specularStrength * SpecularScale;
 			psConstants.specular[1] = material.exponent;
 			psConstants.specular[2] = material.metallic;
@@ -1045,11 +1055,11 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 		state.foveated = m_activeStereoFoveated;
 	}
 
-	bool noSpecialEffects = (type != VertexWorld3 && !state.sampleShading
-	                         && psConstants.stages[1][2] == 0 && psConstants.stages[2][2] == 0
-	                         && psConstants.material[0] == 0.f
-	                         && psConstants.effect[1] == 0.f && psConstants.effect[2] == 0.f
-	                         && psConstants.effect[3] == 0.f);
+	bool noSpecialEffectsButIce = (type != VertexWorld3 && !state.sampleShading
+	                               && psConstants.stages[1][2] == 0 && psConstants.stages[2][2] == 0
+	                               && psConstants.material[0] == 0.f
+	                               && psConstants.effect[1] == 0.f && psConstants.effect[3] == 0.f);
+	bool noSpecialEffects = (noSpecialEffectsButIce && psConstants.effect[2] == 0.f);
 	// Also with all other surface effects off: the blob shadows fade where the lights cast dynamic shadows
 	bool worldShadows = (noSpecialEffects && opaqueWorld && alphaTest == TestNone && prepareWorldShadows());
 	bool useSimple = (noSpecialEffects && !worldShadows
@@ -1058,11 +1068,15 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	                  && !(m_pixelLighting && opaqueWorld));
 	bool useWorldRelief = (!useSimple && noSpecialEffects
 	                       && type == VertexWorld && alphaTest == TestNone);
+	bool useWorldIce = (noSpecialEffectsButIce && psConstants.effect[2] > 0.f
+	                    && opaqueWorld && alphaTest == TestNone);
 	bool useModel = (!useSimple && noSpecialEffects && opaqueModel && alphaTest == TestNone);
 	if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
 	} else if(useWorldRelief) {
 		state.shaderVariant = worldShadows ? ShaderWorldReliefShadow : ShaderWorldRelief;
+	} else if(useWorldIce) {
+		state.shaderVariant = ShaderWorldIce;
 	} else if(useModel) {
 		state.shaderVariant = ShaderModel;
 	} else {
