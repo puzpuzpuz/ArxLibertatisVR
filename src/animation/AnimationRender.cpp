@@ -47,6 +47,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 #include "Configure.h"
@@ -620,6 +621,19 @@ static void addShadowCasters(const EERIE_3DOBJ * eobj, const Entity * io, float 
 
 	if(!g_renderingScene || invisibility > 0.f || GRenderer->getShadowLightLimit() == 0) {
 		return;
+	}
+
+	// Most models are not near a light with shadows
+	if(!eobj->vertexWorldPositions.empty()) {
+		Vec3f min(std::numeric_limits<float>::max());
+		Vec3f max(-std::numeric_limits<float>::max());
+		for(const EERIE_VERTEX & vertex : eobj->vertexWorldPositions) {
+			min = glm::min(min, vertex.v);
+			max = glm::max(max, vertex.v);
+		}
+		if(!GRenderer->isInShadowLightRange((min + max) * 0.5f, glm::distance(min, max) * 0.5f)) {
+			return;
+		}
 	}
 
 	bool firstPerson = (io == entities.player() && !EXTERNALVIEW);

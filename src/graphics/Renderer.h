@@ -551,6 +551,9 @@ public:
 	//! \return the maximum number of lights for \ref setShadowLights(), 0 if dynamic shadows are off
 	[[nodiscard]] virtual size_t getShadowLightLimit() const { return 0; }
 
+	//! \return true if the dynamic shadows come from too few lights to replace the blob shadows of all objects
+	[[nodiscard]] virtual bool keepsBlobShadows() const { return false; }
+
 	//! Set the lights that cast dynamic shadows in the next 3D scene, at most \ref getShadowLightLimit()
 	virtual void setShadowLights(const ShadowLight * lights, size_t count) { ARX_UNUSED(lights), ARX_UNUSED(count); }
 
@@ -559,6 +562,18 @@ public:
 	 * \param vertices world space triangle list, nullptr to remove the geometry of the previous level
 	 */
 	virtual void setShadowOccluders(const Vec3f * vertices, size_t count) { ARX_UNUSED(vertices), ARX_UNUSED(count); }
+
+	//! \return false if geometry in a sphere is too far from all shadow lights to be needed by \ref addShadowCasters()
+	[[nodiscard]] virtual bool isInShadowLightRange(const Vec3f & center, float radius) const {
+		ARX_UNUSED(center), ARX_UNUSED(radius);
+		return true;
+	}
+
+	/*!
+	 * Set the bounds of the world geometry drawn next in the current 3D scene, nullptr if not known.
+	 * It can be drawn without dynamic shadows if it is too far from all shadow lights.
+	 */
+	virtual void setWorldBounds(const Vec3f * min, const Vec3f * max) { ARX_UNUSED(min), ARX_UNUSED(max); }
 
 	/*!
 	 * Add moving geometry that casts shadows in the current 3D scene.

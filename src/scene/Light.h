@@ -185,6 +185,9 @@ void UploadShadowLights();
 //! Forget the shadow casting lights, for loading a new level
 void ClearShadowLights();
 
+//! \return how much the light at a position comes from a light with dynamic shadows, in [0, 1]
+float getDynamicShadowStrength(const Vec3f & pos);
+
 
 struct ShaderLight {
 	

@@ -279,6 +279,10 @@ constexpr size_t MaxAndroidRoomLights = 10;
 constexpr size_t MaxAndroidSpecularLights = 4;
 constexpr size_t MaxAndroidSceneLights = 10;
 
+// Lights with dynamic shadows are ranked above all others: the renderer takes the light that is blocked away from the
+// surfaces, which must also get that light
+constexpr float ShadowLightPriority = 1000.f;
+
 std::vector<Renderer::PixelLight> g_framePixelLights;
 std::vector<float> g_framePixelLightStrengths;
 size_t g_frameDiffuseLightCount = 0;
@@ -314,6 +318,9 @@ void selectCappedPixelLights(std::vector<std::pair<float, size_t>> & diffuseCand
 }
 
 } // anonymous namespace
+
+//! \return true if a dynamic light casts dynamic shadows, or did and they are fading out
+static bool hasDynamicShadows(const EERIE_LIGHT & light);
 #endif
 
 void UploadPixelLights() {
@@ -357,6 +364,9 @@ void UploadPixelLights() {
 		bool fading = (light.duration != 0 && now - light.creationTime >= light.duration);
 		float maxChannel = std::max({ pixelLight.color.r, pixelLight.color.g, pixelLight.color.b });
 		lightStrengths[count] = fading ? (pixelLight.intensity * maxChannel) : pixelLight.intensity;
+		if(hasDynamicShadows(light)) {
+			lightStrengths[count] *= ShadowLightPriority;
+		}
 		#endif
 		count++;
 	}
@@ -537,11 +547,15 @@ namespace {
 struct ShadowLightState {
 	const EERIE_LIGHT * light = nullptr; //!< Only compared, may be gone while the shadows fade out
 	Renderer::ShadowLight data;
+	float brightness = 0.f; //!< Average for dynamic lights, the color in data flickers
 	float fade = 0.f;
 	bool wanted = false;
 };
 
 std::vector<ShadowLightState> g_shadowLightStates;
+
+//! Average brightness of the dynamic lights considered in the last frame, the lights are only compared
+std::vector<std::pair<const EERIE_LIGHT *, float>> g_shadowLightBrightness;
 
 // Shadows fade in and out over this time in seconds when the lights change
 const float ShadowLightFadeTime = 0.3f;
@@ -551,6 +565,10 @@ const float ShadowLightRange = 500.f;
 const float ShadowLightMinDistance = 50.f;
 // The current lights are preferred over slightly better ones, so that the shadows do not flicker between them
 const float ShadowLightKeepBonus = 1.3f;
+// The brightness of dynamic lights is averaged over about this time in seconds for that comparison
+const float ShadowLightAverageTime = 0.5f;
+// Models closer to a light than this do not cast its shadows, see ShadowCasterMinDistance in the renderers
+const float ShadowLightCasterDistance = 40.f;
 
 } // anonymous namespace
 
@@ -560,6 +578,7 @@ void UploadShadowLights() {
 
 	// Improve vision recolors the world on the CPU
 	if(limit == 0 || player.m_improve) {
+		g_shadowLightBrightness.clear();
 		if(!g_shadowLightStates.empty()) {
 			g_shadowLightStates.clear();
 			GRenderer->setShadowLights(nullptr, 0);
@@ -571,6 +590,7 @@ void UploadShadowLights() {
 		float score;
 		const EERIE_LIGHT * light;
 		Renderer::ShadowLight data;
+		float brightness;
 	};
 	static std::vector<Candidate> candidates;
 	candidates.clear();
@@ -582,6 +602,25 @@ void UploadShadowLights() {
 			}
 		}
 		return false;
+	};
+
+	const float frameTime = toMsf(g_platformTime.lastFrameDuration()) * 0.001f;
+
+	// Torches and spells flicker with a random color in each frame: ranked by it, the shadows would jump between lights
+	// that are about equally bright
+	static std::vector<std::pair<const EERIE_LIGHT *, float>> previousBrightness;
+	std::swap(previousBrightness, g_shadowLightBrightness);
+	g_shadowLightBrightness.clear();
+	auto averageBrightness = [&](const EERIE_LIGHT & light, float brightness) {
+		for(const auto & previous : previousBrightness) {
+			if(previous.first == &light) {
+				float weight = std::min(frameTime / ShadowLightAverageTime, 1.f);
+				brightness = previous.second + (brightness - previous.second) * weight;
+				break;
+			}
+		}
+		g_shadowLightBrightness.emplace_back(&light, brightness);
+		return brightness;
 	};
 
 	// Same parameters as UploadPixelLights()
@@ -603,6 +642,10 @@ void UploadShadowLights() {
 		candidate.data.intensity = light.intensity * GLOBAL_LIGHT_FACTOR * 0.5f;
 		candidate.data.baked = baked;
 		float brightness = (color.r * 0.299f + color.g * 0.587f + color.b * 0.114f) * candidate.data.intensity;
+		if(!baked) {
+			brightness = averageBrightness(light, brightness);
+		}
+		candidate.brightness = brightness;
 		candidate.score = brightness * (1.f - distance / range) * (isCurrent(&light) ? ShadowLightKeepBonus : 1.f);
 	};
 
@@ -626,13 +669,14 @@ void UploadShadowLights() {
 	}
 
 	// Keep the lights that are still wanted up to date and fade out the others
-	float step = toMsf(g_platformTime.lastFrameDuration()) * 0.001f / ShadowLightFadeTime;
+	float step = frameTime / ShadowLightFadeTime;
 	for(ShadowLightState & state : g_shadowLightStates) {
 		state.wanted = false;
 		for(const Candidate & candidate : candidates) {
 			if(candidate.light == state.light) {
 				state.wanted = true;
 				state.data = candidate.data;
+				state.brightness = candidate.brightness;
 				break;
 			}
 		}
@@ -657,6 +701,7 @@ void UploadShadowLights() {
 			ShadowLightState & state = g_shadowLightStates.emplace_back();
 			state.light = candidate.light;
 			state.data = candidate.data;
+			state.brightness = candidate.brightness;
 			state.wanted = true;
 			state.fade = std::min(step, 1.f);
 		}
@@ -673,8 +718,34 @@ void UploadShadowLights() {
 
 }
 
+#ifdef __ANDROID__
+static bool hasDynamicShadows(const EERIE_LIGHT & light) {
+	for(const ShadowLightState & state : g_shadowLightStates) {
+		if(state.light == &light) {
+			return true;
+		}
+	}
+	return false;
+}
+#endif
+
+float getDynamicShadowStrength(const Vec3f & pos) {
+	float result = 0.f;
+	for(const ShadowLightState & state : g_shadowLightStates) {
+		const Renderer::ShadowLight & light = state.data;
+		float distance = fdist(light.position, pos);
+		float falloff = (light.fallEnd - distance) / std::max(light.fallEnd - light.fallStart, 1.f);
+		falloff = std::min(falloff, distance / ShadowLightCasterDistance - 1.f);
+		float fade = state.fade * state.fade * (3.f - 2.f * state.fade);
+		// Not the current color of the light: the blob shadows would flicker with it, darker when the light is brighter
+		result = std::max(result, fade * glm::clamp(state.brightness * glm::clamp(falloff, 0.f, 1.f) * 4.f, 0.f, 1.f));
+	}
+	return result;
+}
+
 void ClearShadowLights() {
 	g_shadowLightStates.clear();
+	g_shadowLightBrightness.clear();
 	if(GRenderer) {
 		GRenderer->setShadowLights(nullptr, 0);
 	}
