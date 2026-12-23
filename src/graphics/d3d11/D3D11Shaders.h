@@ -2335,6 +2335,7 @@ float inkOutline(float2 uv, uint layer, bool model) {
 half4_t psCelShading(BlitMultiviewOutput input) : SV_Target {
 	uint layer = input.viewIndex;
 	float4 scene = texture0Array.Sample(sampler0, float3(input.uv, float(layer)));
+	float3 unbloomed = scene.rgb;
 	#ifdef CEL_SHADING_BLOOM
 	scene.rgb += sampleFusedBloomArray(input.uv, layer);
 	#endif
@@ -2342,11 +2343,14 @@ half4_t psCelShading(BlitMultiviewOutput input) : SV_Target {
 half4_t psCelShading(BlitOutput input) : SV_Target {
 	uint layer = 0;
 	float4 scene = texture0.Sample(sampler0, input.uv);
+	float3 unbloomed = scene.rgb;
 #endif
 
 	// Also the held book, see the end of psMain() for cel shading
 	bool model = scene.a > 4.0 / 255;
 	float ink = inkOutline(input.uv, layer, model);
+	// Flames and other glowing sprites cover the lines but are not in the depth. Surfaces hardly ever get this bright.
+	ink *= 1 - smoothstep(0.88, 1, max(unbloomed.r, max(unbloomed.g, unbloomed.b)));
 
 	float3 color = applyColorGrading(half3_t(saturate(scene.rgb)), input.uv).rgb * 1.2;
 	float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
@@ -2357,6 +2361,8 @@ half4_t psCelShading(BlitOutput input) : SV_Target {
 	color = max((color - 0.25) * 1.1 + 0.25, 0);
 	// Bright colors keep their hue
 	color = lerp(color, 1 - exp(-color * 1.25), smoothstep(0.55, 1.1, max(color.r, max(color.g, color.b))));
+	// ... and the core of flames stays white
+	color = lerp(color, 1, smoothstep(0.7, 1, min(unbloomed.r, min(unbloomed.g, unbloomed.b))));
 
 	color *= 1 - ink * 0.846;
 
