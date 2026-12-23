@@ -229,7 +229,7 @@ static void CheckExp(const Projectile & projectile) {
 			light->intensity = 3.9f;
 			light->fallstart = 400.f;
 			light->fallend   = 440.f;
-			light->rgb = Color3f(1.f, .8f, .6f) - randomColor3f() * Color3f(.2f, .2f, .2f);
+			light->rgb = Color3f(1.f, .8f, .6f) - randomFlickerColor() * Color3f(.2f, .2f, .2f);
 			light->pos = pos;
 			light->ex_flaresize = 40.f;
 			light->duration = 1500ms;
@@ -296,7 +296,7 @@ static void ARX_THROWN_OBJECT_ManageProjectile(Projectile & projectile, ShortGam
 			light->intensity = 1.f;
 			light->fallstart = 100.f;
 			light->fallend   = 240.f;
-			light->rgb = Color3f(1.f, .8f, .6f) - randomColor3f() * Color3f(.2f, .2f, .2f);
+			light->rgb = Color3f(1.f, .8f, .6f) - randomFlickerColor() * Color3f(.2f, .2f, .2f);
 			light->pos = projectile.position;
 			light->ex_flaresize = 40.f;
 			light->extras |= EXTRAS_FLARE;

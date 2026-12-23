@@ -135,6 +135,7 @@ constexpr const bool
 	antialiasing = true,
 	colorkeyAntialiasing = true,
 	pixelLighting = true,
+	celShading = false,
 	limitSpeechWidth = true,
 	hudScaleInteger = true,
 	bookScaleInteger = false,
@@ -311,6 +312,7 @@ constexpr const std::string_view
 	shadows = "shadows",
 	upscaler = "upscaler",
 	colorGrading = "color_grading",
+	celShading = "cel_shading",
 	dlssPreset = "dlss_preset",
 	upscalerPath = "upscaler_path",
 	pixelLighting = "pixel_lighting",
@@ -632,6 +634,7 @@ bool Config::save() {
 	writer.writeKey(Key::objectSmoothing, video.objectSmoothing);
 	writer.writeKey(Key::shadows, video.shadows);
 	writer.writeKey(Key::colorGrading, video.colorGrading);
+	writer.writeKey(Key::celShading, video.celShading);
 	writer.writeKey(Key::pixelLighting, video.pixelLighting);
 	writer.writeKey(Key::colorkeyAntialiasing, video.colorkeyAntialiasing);
 	writer.writeKey(Key::alphaCutoutAntialiasing, video.alphaCutoutAntialiasing);
@@ -841,6 +844,7 @@ bool Config::init(const fs::path & file) {
 	int shadows = reader.getKey(Section::Video, Key::shadows, Default::shadows);
 	video.shadows = glm::clamp(shadows, 0, 3);
 	video.colorGrading = reader.getKey(Section::Video, Key::colorGrading, Default::colorGrading);
+	video.celShading = reader.getKey(Section::Video, Key::celShading, Default::celShading);
 	video.pixelLighting = reader.getKey(Section::Video, Key::pixelLighting, Default::pixelLighting);
 	video.colorkeyAntialiasing = reader.getKey(Section::Video, Key::colorkeyAntialiasing, Default::colorkeyAntialiasing);
 	int alphaCutoutAA = reader.getKey(Section::Video, Key::alphaCutoutAntialiasing, Default::alphaCutoutAntialiasing);

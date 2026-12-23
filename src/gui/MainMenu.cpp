@@ -939,6 +939,7 @@ public:
 		, m_shadowsCycleText(nullptr)
 		, m_bloomCycleText(nullptr)
 		, m_colorGradingCycleText(nullptr)
+		, m_celShadingCheckbox(nullptr)
 		, m_pixelLightingCheckbox(nullptr)
 		, m_normalMapsCycleText(nullptr)
 		, m_parallaxMappingCycleText(nullptr)
@@ -958,6 +959,7 @@ public:
 	CycleTextWidget * m_shadowsCycleText;
 	CycleTextWidget * m_bloomCycleText;
 	CycleTextWidget * m_colorGradingCycleText;
+	CheckboxWidget * m_celShadingCheckbox;
 	CheckboxWidget * m_pixelLightingCheckbox;
 	CycleTextWidget * m_normalMapsCycleText;
 	CycleTextWidget * m_parallaxMappingCycleText;
@@ -1237,6 +1239,19 @@ public:
 			addCenter(std::move(cb));
 		}
 		
+		if(GRenderer->supportsCelShading()) {
+			std::string_view label = getLocalised("system_menus_options_video_cel_shading", "Cel shading");
+			auto cb = std::make_unique<CheckboxWidget>(checkboxSize(), hFontMenu, label);
+			cb->setChecked(config.video.celShading);
+			cb->stateChanged = [](bool checked) {
+				config.video.celShading = checked;
+				GRenderer->setCelShading(checked);
+				TextureContainer::updateCelShading();
+			};
+			m_celShadingCheckbox = cb.get();
+			addCenter(std::move(cb));
+		}
+		
 		{
 			std::string_view label = getLocalised("system_menus_options_video_pixel_lighting");
 			auto cb = std::make_unique<CheckboxWidget>(checkboxSize(), hFontMenu, label);
@@ -1400,6 +1415,9 @@ private:
 		}
 		if(m_colorGradingCycleText) {
 			m_colorGradingCycleText->setEnabled(direct3D || vulkan);
+		}
+		if(m_celShadingCheckbox) {
+			m_celShadingCheckbox->setEnabled(vulkan);
 		}
 		if(m_ambientOcclusionCycleText) {
 			m_ambientOcclusionCycleText->setEnabled(direct3D);

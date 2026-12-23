@@ -946,7 +946,8 @@ bool ArxGame::initGame()
 	        << ", normal maps " << config.video.normalMaps << ", parallax " << config.video.parallaxMapping
 	        << ", specular " << config.video.specular << ", reflections " << config.video.reflections
 	        << ", smoothing " << config.video.characterSmoothing << "/" << config.video.objectSmoothing
-	        << ", color grading " << config.video.colorGrading << ", fog distance " << config.video.fogDistance
+	        << ", color grading " << config.video.colorGrading << ", cel shading " << config.video.celShading
+	        << ", fog distance " << config.video.fogDistance
 	        << ", level of detail " << config.video.levelOfDetail;
 
 	LogDebug("Before Run...");
@@ -2413,6 +2414,8 @@ void ArxGame::onRendererInit(Renderer & renderer) {
 	renderer.setSpecular(config.video.specular);
 	renderer.setReflections(config.video.reflections);
 	renderer.setColorGrading(config.video.colorGrading);
+	renderer.setCelShading(config.video.celShading);
+	TextureContainer::updateCelShading();
 	renderer.setPixelLighting(config.video.pixelLighting);
 	renderer.setShadows(config.video.shadows);
 

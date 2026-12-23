@@ -1290,6 +1290,16 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 
 	bool mobileBloom = canUseMobileBloom(multiview);
 
+	// Cel shading reads the depth for the outlines, the first sample of a multisampled one is resolved for that
+	bool outlines = m_celShading && (passMode == StereoPassOffscreen || passMode == StereoPassDynamic);
+	bool sampledDepth = false;
+	if(outlines) {
+		VkFormatProperties depthProperties;
+		vkGetPhysicalDeviceFormatProperties(m_physicalDevice, m_depthFormat, &depthProperties);
+		outlines = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+		sampledDepth = outlines && samples == VK_SAMPLE_COUNT_1_BIT;
+	}
+
 	// Only desktop bloom samples the scene stencil (see setSceneEffectsExcluded); otherwise keep depth/stencil transient
 	bool sampledStencil = false;
 	if(m_bloom && !mobileBloom && (passMode == StereoPassOffscreen || passMode == StereoPassDynamic)) {
@@ -1298,8 +1308,8 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 		sampledStencil = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
 	}
 	VkImageUsageFlags depthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-	                               | (sampledStencil ? VK_IMAGE_USAGE_SAMPLED_BIT
-	                                                 : VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
+	                               | ((sampledStencil || sampledDepth) ? VK_IMAGE_USAGE_SAMPLED_BIT
+	                                                                   : VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT);
 	if((needColor
 	    && !createImageTarget(m_sceneColor, m_colorFormat, colorUsage, VK_IMAGE_ASPECT_COLOR_BIT, size, samples,
 	                          layers, createFlags))
@@ -1340,6 +1350,9 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 	   && !hasSceneStencilView()) {
 		LogWarning << "Vulkan scene stencil cannot be sampled: the held book gets the effects";
 	}
+	if(m_celShading && (!outlines || !createOutlineDepth(size, samples, layers))) {
+		LogWarning << "Vulkan scene depth cannot be sampled: no outlines for the cel shading";
+	}
 
 	// Bloom chain: 4 quarter-res multiview levels on Android, or 6 half-res 2D levels on desktop
 	size_t bloomLevels = 0;
@@ -1368,6 +1381,7 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 	m_sceneFoveated = foveated;
 	m_sceneSubsampled = subsampled;
 	m_sceneMobileBloom = mobileBloom;
+	m_sceneCelShading = m_celShading;
 	m_sceneBloomLevels = bloomLevels;
 
 	if(multiview) {
@@ -1382,10 +1396,57 @@ bool VulkanRenderer::createSceneTargets(const Vec2i & size, VkSampleCountFlagBit
 		LogInfo << "Vulkan stereo scene: " << size.x << 'x' << size.y << "x2, " << int(samples) << "x MSAA, "
 		        << modeName
 		        << (foveated ? (subsampled ? ", foveated (FDM)" : ", foveated (FDM, non-subsampled)") : "")
-		        << (mobileBloom ? ", mobile bloom (4x quarter-res)" : "");
+		        << (mobileBloom ? ", mobile bloom (4x quarter-res)" : "") << (hasOutlineDepth() ? ", cel shading" : "");
 	}
 
 	return true;
+}
+
+bool VulkanRenderer::createOutlineDepth(const Vec2i & size, VkSampleCountFlagBits samples, uint32_t layers) {
+
+	if(samples != VK_SAMPLE_COUNT_1_BIT
+	   && !createImageTarget(m_outlineDepth, m_depthFormat,
+	                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+	                         VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, size, VK_SAMPLE_COUNT_1_BIT,
+	                         layers)) {
+		return false;
+	}
+
+	for(uint32_t i = 0; i < std::size(m_outlineDepthViews); i++) {
+		bool all = (i == 2);
+		if(!all && i >= layers) {
+			continue;
+		}
+		VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+		view.image = outlineDepth().image;
+		view.viewType = all ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+		view.format = m_depthFormat;
+		view.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, all ? 0 : i, all ? layers : 1 };
+		if(vkCreateImageView(m_device, &view, nullptr, &m_outlineDepthViews[i]) != VK_SUCCESS) {
+			m_outlineDepthViews[i] = VK_NULL_HANDLE;
+			releaseOutlineDepth();
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void VulkanRenderer::releaseOutlineDepth() {
+
+	for(VkImageView & view : m_outlineDepthViews) {
+		if(view) {
+			VkDevice device = m_device;
+			VkImageView handle = view;
+			deferRelease([device, handle]() {
+				vkDestroyImageView(device, handle, nullptr);
+			});
+			view = VK_NULL_HANDLE;
+		}
+	}
+
+	releaseImageTarget(m_outlineDepth);
+
 }
 
 void VulkanRenderer::releaseSceneTargets() {
@@ -1411,6 +1472,7 @@ void VulkanRenderer::releaseSceneTargets() {
 			view = VK_NULL_HANDLE;
 		}
 	}
+	releaseOutlineDepth();
 	releaseImageTarget(m_sceneColor);
 	releaseImageTarget(m_sceneDepth);
 	releaseImageTarget(m_sceneResolved);
@@ -1424,6 +1486,7 @@ void VulkanRenderer::releaseSceneTargets() {
 	m_sceneFoveated = false;
 	m_sceneSubsampled = false;
 	m_sceneMobileBloom = false;
+	m_sceneCelShading = false;
 	m_sceneBloomLevels = 0;
 
 }
@@ -1504,7 +1567,7 @@ void VulkanRenderer::beginScene() {
 			if(supportsRenderPass2()) {
 				passMode = StereoPassOffscreen;
 				bool canDirect = m_stereoDirectMultiview && m_stereoDirectEyes[0] != VK_NULL_HANDLE
-				                 && !m_bloom && m_sceneScale >= 1.f;
+				                 && !m_bloom && !m_celShading && m_sceneScale >= 1.f;
 				if(canDirect) {
 					bool fdmOk = !m_stereoDirectFoveated
 					             || getRuntimeFdmImageView(m_stereoDirectEyes[0]) != VK_NULL_HANDLE;
@@ -1526,7 +1589,7 @@ void VulkanRenderer::beginScene() {
 				}
 				if(passMode == StereoPassOffscreen && (!m_bloom || canUseMobileBloom(multiview))
 				   && m_stereoDirectMultiview && m_stereoDirectEyes[0] != VK_NULL_HANDLE && m_stereoDirectFoveated
-				   && m_sceneScale >= 1.f && m_fragmentDensityMapNonSubsampled
+				   && !m_celShading && m_sceneScale >= 1.f && m_fragmentDensityMapNonSubsampled
 				   && getRuntimeFdmImageView(m_stereoDirectEyes[0]) != VK_NULL_HANDLE
 				   && getStereoRenderPass(StereoPassOffscreen, samples, true, false) != VK_NULL_HANDLE) {
 					// Keep peripheral foveated shading on the 3D scene pass when mobile bloom runs offscreen
@@ -1540,13 +1603,14 @@ void VulkanRenderer::beginScene() {
 			                        std::max<s32>(s32(float(eye.y) * m_sceneScale + 0.5f), 1));
 			size = Vec2i(m_stereoEyeSize.x * s32(m_stereoViews.size()), m_stereoEyeSize.y);
 		}
-	} else if(m_sceneScale >= 1.f && !m_bloom && m_colorGrading == 0) {
+	} else if(m_sceneScale >= 1.f && !m_bloom && m_colorGrading == 0 && !m_celShading) {
 		// The scene has its own targets for the render scale and the effects applied after it
 		return;
 	}
 	if(size != m_sceneSize || samples != m_sceneSamples || multiview != m_sceneMultiview
 	   || passMode != m_scenePassMode || foveated != m_sceneFoveated || subsampled != m_sceneSubsampled
-	   || bool(m_bloomTargets[0].image) != m_bloom || canUseMobileBloom(multiview) != m_sceneMobileBloom) {
+	   || bool(m_bloomTargets[0].image) != m_bloom || canUseMobileBloom(multiview) != m_sceneMobileBloom
+	   || m_celShading != m_sceneCelShading) {
 		if(!createSceneTargets(size, samples, multiview, passMode, foveated, subsampled)) {
 			// Fall back to non-subsampled offscreen targets if direct / subsampled creation failed
 			if(passMode == StereoPassDirectResolve || passMode == StereoPassDirectGrading) {
@@ -1884,8 +1948,11 @@ void VulkanRenderer::beginRendering() {
 		}
 
 		bool useFdm = m_sceneFoveated && (fdmView != VK_NULL_HANDLE);
-		bool storeStencil = (m_scenePassMode == StereoPassOffscreen && hasSceneStencilView());
-		VkRenderPass renderPass = getStereoRenderPass(m_scenePassMode, m_sceneSamples, useFdm, storeStencil);
+		bool resolveDepth = bool(m_outlineDepth.image);
+		bool storeStencil = (m_scenePassMode == StereoPassOffscreen
+		                     && (hasSceneStencilView() || (hasOutlineDepth() && !resolveDepth)));
+		VkRenderPass renderPass = getStereoRenderPass(m_scenePassMode, m_sceneSamples, useFdm, storeStencil,
+		                                              resolveDepth);
 		VkFramebuffer framebuffer = VK_NULL_HANDLE;
 		if(renderPass) {
 			VkImageView attachments[5] = {};
@@ -1912,6 +1979,9 @@ void VulkanRenderer::beginRendering() {
 				attachments[attachmentCount++] = m_sceneDepth.view;
 				if(msaa) {
 					attachments[attachmentCount++] = m_sceneResolved.view;
+				}
+				if(resolveDepth) {
+					attachments[attachmentCount++] = m_outlineDepth.view;
 				}
 			}
 			if(useFdm) {
@@ -1958,6 +2028,9 @@ void VulkanRenderer::beginRendering() {
 				                      : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 			}
 			m_sceneDepth.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+			if(resolveDepth) {
+				m_outlineDepth.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+			}
 			if(m_sceneResolved.image) {
 				m_sceneResolved.layout = (m_scenePassMode == StereoPassDirectGrading)
 				                         ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
@@ -2031,7 +2104,8 @@ void VulkanRenderer::beginRendering() {
 	// The multisampled scene is resolved in-pass and never resumed; output color can be resumed after captureHeldPanel
 	bool colorTransient = m_inScene && resolve;
 	// Scene depth without bloom and UI depth are transient (never stored); never LOAD_OP_LOAD a discarded target
-	bool depthTransient = (m_inScene && !hasSceneStencilView()) || output;
+	bool depthResolve = m_inScene && m_outlineDepth.image;
+	bool depthTransient = (m_inScene && !hasSceneStencilView() && (!hasOutlineDepth() || depthResolve)) || output;
 
 	VkRenderingAttachmentInfoKHR color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
 	color.imageView = colorTarget.view;
@@ -2072,6 +2146,13 @@ void VulkanRenderer::beginRendering() {
 		                                  pending.stencil ? pending.stencilValue : 0 };
 	} else {
 		depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	}
+
+	if(depthResolve) {
+		transitionOutlineDepth(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+		depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+		depth.resolveImageView = m_outlineDepth.view;
+		depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 	}
 
 	VkRenderingAttachmentInfoKHR stencil = depth;

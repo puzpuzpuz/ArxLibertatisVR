@@ -153,11 +153,22 @@ public:
 
 private:
 
+	//! \return true if ASTC textures can be used for this one
+	[[nodiscard]] bool canUseCompressed() const;
+	
+	bool loadTextureFile(const res::path & strPathname);
+	
 	TextureContainer * TextureHalo;
 	
 public:
 
 	bool LoadFile(const res::path & strPathname);
+	
+	/*!
+	 * Reload the textures that have a variant for cel shading (made by scripts/cel-shade-textures.py) if the renderer
+	 * now needs the other one, see Renderer::usesCelShading()
+	 */
+	static void updateCelShading();
 	
 	const res::path m_texName; // Name of texture
 	

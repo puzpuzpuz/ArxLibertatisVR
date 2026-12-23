@@ -115,6 +115,11 @@ void ColorMod::updateFromEntity(Entity * io, bool inBook) {
 		}
 	}
 	
+	// Next to surfaces with flat tones characters stood out too much, and bright light turned them white
+	const float celShadingCharacterBrightness = 0.65f;
+	bool character = (io && (io->ioflags & IO_NPC) && io != entities.player());
+	brightness = (character && GRenderer->usesCelShading()) ? celShadingCharacterBrightness : 1.f;
+	
 	// Ambient light
 	ambientColor = defaultAmbient * 255.f;
 	if(io && (io->ioflags & (IO_NPC | IO_ITEM)))
@@ -124,6 +129,10 @@ void ColorMod::updateFromEntity(Entity * io, bool inBook) {
 void RecalcLight(EERIE_LIGHT * el) {
 	el->rgb255 = el->rgb * 255.f;
 	el->falldiffmul = 1.f / (el->fallend - el->fallstart);
+}
+
+Color3f randomFlickerColor() {
+	return GRenderer->usesCelShading() ? Color3f::gray(0.5f) : randomColor3f();
 }
 
 void EERIE_LIGHT_GlobalInit() {
@@ -216,7 +225,7 @@ void TreatBackgroundDynlights() {
 				dynamicLight->extras       = light.extras;
 				dynamicLight->duration     = GameDuration::max();
 				
-				dynamicLight->rgb = light.rgb - light.rgb * light.ex_flicker * randomColor3f() * 0.5f;
+				dynamicLight->rgb = light.rgb - light.rgb * light.ex_flicker * randomFlickerColor() * 0.5f;
 				
 				dynamicLight->rgb = componentwise_max(dynamicLight->rgb, Color3f::black);
 				RecalcLight(dynamicLight);
@@ -1093,6 +1102,11 @@ ColorRGBA ApplyLight(ShaderLight lights[], size_t lightsCount, const Vec3f & pos
 
 	tempColor *= colorMod.factor;
 	tempColor += colorMod.term;
+
+	if(colorMod.brightness < 1.f) {
+		float peak = std::max({ tempColor.r, tempColor.g, tempColor.b, 255.f });
+		tempColor = tempColor * (colorMod.brightness * 255.f / peak);
+	}
 
 	u8 ir = clipByte255(int(tempColor.r));
 	u8 ig = clipByte255(int(tempColor.g));

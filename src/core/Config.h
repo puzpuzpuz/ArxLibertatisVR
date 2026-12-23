@@ -156,6 +156,7 @@ public:
 		int objectSmoothing; //!< Curved triangles for other models: 0 = off, 1 to 3 = more triangles
 		int shadows; //!< Dynamic shadows: 0 = off (blob shadows), 1 to 3 = more lights and sharper shadows
 		std::string colorGrading; //!< "off", "natural", "warm" or "cinematic"
+		bool celShading; //!< Flat tones, light in steps and ink outlines instead of the detailed surfaces
 		bool pixelLighting;
 		bool colorkeyAntialiasing;
 		int alphaCutoutAntialiasing;

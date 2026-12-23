@@ -46,6 +46,9 @@
 #include "psColorGradingArray.h"
 #include "psColorGradingBloomArray.h"
 #include "psColorGradingSubpass.h"
+#include "psCelShading.h"
+#include "psCelShadingArray.h"
+#include "psCelShadingBloomArray.h"
 #include "vsOverlay.h"
 
 namespace {
@@ -56,8 +59,10 @@ const uint32_t BloomConstantsBinding = 64 + 4; // PS b4
 const uint32_t GradingConstantsBinding = 64 + 5; // PS b5
 const uint32_t SourceBinding = 64 + 16; // PS t0
 const uint32_t BloomSourceBinding = 64 + 16 + 1; // PS t1
+const uint32_t OutlineDepthBinding = 64 + 16 + 2; // PS t2
 const uint32_t SceneMaskBinding = 64 + 16 + 4; // PS t4
 const uint32_t SamplerBinding = 64 + 48; // PS s0
+const uint32_t OutlineSamplerBinding = 64 + 48 + 1; // PS s1
 
 struct BlitConstants {
 	float rect[4]; // The part of the source textures covered by the viewport: offset and size
@@ -78,6 +83,7 @@ struct GradingConstants {
 	float shadows[4];
 	float highlights[4];
 	float tone[4];
+	float celView[4]; // Only read by psCelShading
 };
 
 struct ColorGradingPreset {
@@ -162,10 +168,61 @@ GradingConstants makeGradingConstants(size_t presetIndex, const Vec2i & size, bo
 	return constants;
 }
 
+//! What psCelShading needs to get distances from the depth of a scene with this projection and height in pixels
+void setCelView(GradingConstants & constants, const glm::mat4x4 & projection, s32 height) {
+	if(projection[2][3] == 0.f || projection[3][2] == 0.f) {
+		// Nothing drawn yet: all pixels are infinitely far away
+		constants.celView[2] = 1.f;
+		return;
+	}
+	// depth = (z / w + 1) / 2 with w = distance, see the vertex shaders
+	constants.celView[0] = (projection[2][2] / projection[2][3] + 1.f) * 0.5f;
+	constants.celView[1] = 2.f / projection[3][2];
+	constants.celView[2] = 2.f / (std::abs(projection[1][1]) * float(height));
+}
+
 } // anonymous namespace
 
+void VulkanRenderer::transitionOutlineDepth(VkImageLayout layout) {
+
+	ImageTarget & target = outlineDepth();
+	bool write = (layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+	if(target.layout == layout && !write) {
+		return;
+	}
+
+	const VkPipelineStageFlags writeStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+	                                         | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+	                                         | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+	const VkAccessFlags writeAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+	                                  | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+	VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+	barrier.srcAccessMask = writeAccess;
+	barrier.dstAccessMask = write ? writeAccess : VkAccessFlags(VK_ACCESS_SHADER_READ_BIT);
+	barrier.oldLayout = target.layout;
+	barrier.newLayout = layout;
+	barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+	barrier.image = target.image;
+	barrier.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, target.layers };
+	vkCmdPipelineBarrier(m_frames[m_frameIndex].commands, writeStages | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+	                     write ? writeStages : VkPipelineStageFlags(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT), 0,
+	                     0, nullptr, 0, nullptr, 1, &barrier);
+
+	target.layout = layout;
+
+}
+
+void VulkanRenderer::useOutlineDepth(VkImageView view) {
+	arx_assert(!m_renderingActive);
+	transitionOutlineDepth(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+	m_postOutlineDepth = view;
+}
+
 bool VulkanRenderer::createPostLayout(PostLayout & layout, uint32_t constantsBinding, bool sceneMask,
-                                      bool inputAttachment, uint32_t secondConstantsBinding, bool secondSource) {
+                                      bool inputAttachment, uint32_t secondConstantsBinding, bool secondSource,
+                                      bool outlineDepth) {
 
 	arx_assert(!secondConstantsBinding || (constantsBinding && secondConstantsBinding > constantsBinding));
 
@@ -197,6 +254,10 @@ bool VulkanRenderer::createPostLayout(PostLayout & layout, uint32_t constantsBin
 	if(!inputAttachment) {
 		addBinding(SamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT);
 	}
+	if(outlineDepth) {
+		addBinding(OutlineDepthBinding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_SHADER_STAGE_FRAGMENT_BIT);
+		addBinding(OutlineSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT);
+	}
 
 	VkDescriptorSetLayoutCreateInfo setLayout = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	setLayout.bindingCount = uint32_t(bindings.size());
@@ -217,6 +278,7 @@ bool VulkanRenderer::createPostLayout(PostLayout & layout, uint32_t constantsBin
 	layout.sceneMask = sceneMask;
 	layout.inputAttachment = inputAttachment;
 	layout.secondSource = secondSource;
+	layout.outlineDepth = outlineDepth;
 
 	return true;
 }
@@ -240,8 +302,13 @@ bool VulkanRenderer::createPostProcessResources() {
 	m_bloomCompositeShader = createModule(m_device, spirv_psBloomComposite, sizeof(spirv_psBloomComposite),
 	                                      "psBloomComposite");
 	m_gradingShader = createModule(m_device, spirv_psColorGrading, sizeof(spirv_psColorGrading), "psColorGrading");
+	m_celShadingShader = createModule(m_device, spirv_psCelShading, sizeof(spirv_psCelShading), "psCelShading");
 	m_overlayVertexShader = createModule(m_device, spirv_vsOverlay, sizeof(spirv_vsOverlay), "vsOverlay");
 	if(m_multiview) {
+		m_celShadingArrayShader = createModule(m_device, spirv_psCelShadingArray, sizeof(spirv_psCelShadingArray),
+		                                       "psCelShadingArray");
+		m_celShadingBloomArrayShader = createModule(m_device, spirv_psCelShadingBloomArray,
+		                                            sizeof(spirv_psCelShadingBloomArray), "psCelShadingBloomArray");
 		m_blitMultiviewVertexShader = createModule(m_device, spirv_vsBlitMultiview, sizeof(spirv_vsBlitMultiview),
 		                                           "vsBlitMultiview");
 		m_blitArrayPixelShader = createModule(m_device, spirv_psBlitArray, sizeof(spirv_psBlitArray), "psBlitArray");
@@ -267,7 +334,10 @@ bool VulkanRenderer::createPostProcessResources() {
 	   || !createPostLayout(m_bloomLayout, BloomConstantsBinding, false)
 	   || !createPostLayout(m_gradingLayout, GradingConstantsBinding, false)
 	   || !createPostLayout(m_gradingBloomLayout, BloomConstantsBinding, false, false, GradingConstantsBinding, true)
-	   || !createPostLayout(m_gradingSubpassLayout, GradingConstantsBinding, false, true)) {
+	   || !createPostLayout(m_gradingSubpassLayout, GradingConstantsBinding, false, true)
+	   || !createPostLayout(m_celShadingLayout, GradingConstantsBinding, false, false, 0, false, true)
+	   || !createPostLayout(m_celShadingBloomLayout, BloomConstantsBinding, false, false, GradingConstantsBinding,
+	                        true, true)) {
 		LogError << "Failed to create the Vulkan post-processing layouts";
 		return false;
 	}
@@ -337,11 +407,14 @@ void VulkanRenderer::releasePostProcessResources() {
 	releasePostLayout(m_gradingLayout);
 	releasePostLayout(m_gradingBloomLayout);
 	releasePostLayout(m_gradingSubpassLayout);
+	releasePostLayout(m_celShadingLayout);
+	releasePostLayout(m_celShadingBloomLayout);
 
 	for(VkShaderModule * module : { &m_bloomPrefilterShader, &m_bloomPrefilterShaderMS, &m_bloomPrefilterArrayShader,
 	                                &m_bloomDownsampleShader, &m_bloomDownsampleArrayShader, &m_bloomUpsampleShader,
 	                                &m_bloomUpsampleArrayShader, &m_bloomCompositeShader, &m_gradingShader,
 	                                &m_gradingArrayShader, &m_gradingBloomArrayShader, &m_gradingSubpassShader,
+	                                &m_celShadingShader, &m_celShadingArrayShader, &m_celShadingBloomArrayShader,
 	                                &m_blitMultiviewVertexShader, &m_blitArrayPixelShader, &m_blitBloomArrayShader,
 	                                &m_overlayVertexShader }) {
 		vkDestroyShaderModule(m_device, *module, nullptr);
@@ -544,6 +617,16 @@ bool VulkanRenderer::drawPostPass(VkPipeline pipeline, const PostLayout & layout
 	}
 	if(!layout.inputAttachment) {
 		addWrite(SamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &sampler);
+	}
+	VkDescriptorImageInfo outlineImage
+		= { VK_NULL_HANDLE, m_postOutlineDepth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
+	VkDescriptorImageInfo outlineSampler = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED };
+	if(layout.outlineDepth) {
+		// Not all devices can filter depth, and the outlines need the values of the texels
+		outlineSampler.sampler = getSampler(TextureStage::WrapClamp, TextureStage::FilterNearest,
+		                                    TextureStage::FilterNearest, false, 0.f);
+		addWrite(OutlineDepthBinding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, nullptr, &outlineImage);
+		addWrite(OutlineSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &outlineSampler);
 	}
 	vkUpdateDescriptorSets(m_device, uint32_t(writes.size()), writes.data(), 0, nullptr);
 
@@ -834,13 +917,14 @@ void VulkanRenderer::clearRuntimeImageViews() {
 }
 
 VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCountFlagBits samples, bool hasFdm,
-                                                 bool storeStencil) {
+                                                 bool storeStencil, bool resolveDepth) {
 
 	if(!m_createRenderPass2 || mode == StereoPassDynamic) {
 		return VK_NULL_HANDLE;
 	}
 
-	StereoRenderPassKey key(uint8_t(mode), uint32_t(samples), hasFdm, storeStencil);
+	arx_assert(!resolveDepth || (mode == StereoPassOffscreen && samples != VK_SAMPLE_COUNT_1_BIT));
+	StereoRenderPassKey key(uint8_t(mode), uint32_t(samples), hasFdm, storeStencil, resolveDepth);
 	auto it = m_stereoRenderPasses.find(key);
 	if(it != m_stereoRenderPasses.end()) {
 		return it->second;
@@ -874,6 +958,9 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 	VkAttachmentReference2 depthRef0 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2 };
 	VkAttachmentReference2 inputRef1 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2 };
 	VkAttachmentReference2 colorRef1 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2 };
+	VkAttachmentReference2 depthResolveRef0 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2 };
+	VkSubpassDescriptionDepthStencilResolve depthResolve0
+		= { VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_DEPTH_STENCIL_RESOLVE };
 	bool hasResolve0 = false;
 
 	VkSubpassDescription2 subpasses[2] = {};
@@ -1055,6 +1142,20 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 	subpasses[0].pColorAttachments = &colorRef0;
 	subpasses[0].pResolveAttachments = hasResolve0 ? &resolveRef0 : nullptr;
 	subpasses[0].pDepthStencilAttachment = &depthRef0;
+	if(resolveDepth) {
+		uint32_t resolveIdx = addAttachment(m_depthFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+		                                    VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+		                                    VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
+		                                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+		depthResolveRef0 = { VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, resolveIdx,
+		                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+		                     VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT };
+		// Not all devices support different modes for depth and stencil
+		depthResolve0.depthResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+		depthResolve0.stencilResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+		depthResolve0.pDepthStencilResolveAttachment = &depthResolveRef0;
+		subpasses[0].pNext = &depthResolve0;
+	}
 
 	VkRenderPassFragmentDensityMapCreateInfoEXT fdmInfo
 		= { VK_STRUCTURE_TYPE_RENDER_PASS_FRAGMENT_DENSITY_MAP_CREATE_INFO_EXT };
@@ -1589,7 +1690,15 @@ void VulkanRenderer::composeScene(ImageTarget & scene, ImageTarget * target, VkF
 	VkPipeline pipeline = VK_NULL_HANDLE;
 	const PostLayout * layout = &m_blitLayout;
 	GradingConstants constants = {};
-	if(m_colorGrading != 0 && m_gradingShader) {
+	bool celShading = (m_celShading && hasOutlineDepth());
+	if(celShading) {
+		constants = makeGradingConstants(m_colorGrading, size, vignette);
+		setCelView(constants, m_outlineProjection, m_sceneSize.y);
+		layout = &m_celShadingLayout;
+		pipeline = getPostPipeline(m_celShadingShader, "psCelShading", m_celShadingLayout, format, false);
+		endRendering();
+		useOutlineDepth(m_outlineDepthViews[0]);
+	} else if(m_colorGrading != 0 && m_gradingShader) {
 		constants = makeGradingConstants(m_colorGrading, size, vignette);
 		layout = &m_gradingLayout;
 		pipeline = getPostPipeline(m_gradingShader, "psColorGrading", m_gradingLayout, format, false);
@@ -1605,6 +1714,9 @@ void VulkanRenderer::composeScene(ImageTarget & scene, ImageTarget * target, VkF
 		for(uint32_t eye = 0; eye < layers; eye++) {
 			VkImageView targetView = (layers > 1) ? target->layerViews[eye] : target->view;
 			VkImageView sourceView = (layers > 1) ? scene.layerViews[eye] : scene.view;
+			if(celShading) {
+				useOutlineDepth(m_outlineDepthViews[eye]);
+			}
 			VkRenderingAttachmentInfoKHR attachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
 			attachment.imageView = targetView;
 			attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1698,8 +1810,16 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 
 	VkPipeline pipeline = VK_NULL_HANDLE;
 	const PostLayout * layout = &m_blitLayout;
+	bool celShading = (m_celShading && hasOutlineDepth() && m_celShadingArrayShader);
 	if(withBloom && m_bloomTargets[0].image && m_sceneBloomLevels > 0) {
-		if(m_colorGrading != 0 && m_gradingBloomArrayShader) {
+		if(celShading) {
+			if(m_celShadingBloomArrayShader) {
+				layout = &m_celShadingBloomLayout;
+				pipeline = getPostPipeline(m_celShadingBloomArrayShader, "psCelShading", m_celShadingBloomLayout,
+				                           m_colorFormat, false, false, m_blitMultiviewVertexShader, "vsBlitMultiview",
+				                           renderPass, 0);
+			}
+		} else if(m_colorGrading != 0 && m_gradingBloomArrayShader) {
 			layout = &m_gradingBloomLayout;
 			pipeline = getPostPipeline(m_gradingBloomArrayShader, "psColorGradingBloomArray", m_gradingBloomLayout,
 			                           m_colorFormat, false, false, m_blitMultiviewVertexShader, "vsBlitMultiview",
@@ -1732,19 +1852,31 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 	size_t secondConstantsSize = 0;
 	VkImageView bloomView = VK_NULL_HANDLE;
 
+	if(m_colorGrading != 0 || celShading) {
+		gradingConstants = makeGradingConstants(m_colorGrading, m_stereoSize, false);
+	}
+	if(celShading) {
+		setCelView(gradingConstants, m_outlineProjection, m_sceneSize.y);
+		useOutlineDepth(m_outlineDepthViews[2]);
+	}
+
 	if(fuseBloom) {
 		bloomConstants = makeBloomConstants(m_bloomSizes[0], m_bloomStrength, m_sceneBloomLevels);
 		bloomView = m_bloomTargets[0].view;
 		firstConstants = &bloomConstants;
 		firstConstantsSize = sizeof(bloomConstants);
 
-		if(m_colorGrading != 0) {
-			gradingConstants = makeGradingConstants(m_colorGrading, m_stereoSize, false);
+		if(m_colorGrading != 0 || celShading) {
 			secondConstants = &gradingConstants;
 			secondConstantsSize = sizeof(gradingConstants);
 		}
+	} else if(celShading) {
+		firstConstants = &gradingConstants;
+		firstConstantsSize = sizeof(gradingConstants);
+		layout = &m_celShadingLayout;
+		pipeline = getPostPipeline(m_celShadingArrayShader, "psCelShading", m_celShadingLayout, m_colorFormat, false,
+		                           false, m_blitMultiviewVertexShader, "vsBlitMultiview", renderPass, 0);
 	} else if(m_colorGrading != 0 && m_gradingArrayShader) {
-		gradingConstants = makeGradingConstants(m_colorGrading, m_stereoSize, false);
 		firstConstants = &gradingConstants;
 		firstConstantsSize = sizeof(gradingConstants);
 		layout = &m_gradingLayout;
@@ -1792,7 +1924,13 @@ bool VulkanRenderer::composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0,
 	VkPipeline pipeline = VK_NULL_HANDLE;
 	const PostLayout * layout = &m_blitLayout;
 	GradingConstants constants = {};
-	if(m_colorGrading != 0 && m_gradingShader) {
+	bool celShading = (m_celShading && hasOutlineDepth());
+	if(celShading) {
+		constants = makeGradingConstants(m_colorGrading, eyeSize, false);
+		setCelView(constants, m_outlineProjection, m_sceneSize.y);
+		layout = &m_celShadingLayout;
+		pipeline = getPostPipeline(m_celShadingShader, "psCelShading", m_celShadingLayout, m_colorFormat, false);
+	} else if(m_colorGrading != 0 && m_gradingShader) {
 		constants = makeGradingConstants(m_colorGrading, eyeSize, false);
 		layout = &m_gradingLayout;
 		pipeline = getPostPipeline(m_gradingShader, "psColorGrading", m_gradingLayout, m_colorFormat, false);
@@ -1810,6 +1948,9 @@ bool VulkanRenderer::composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0,
 		}
 		VkImageView sourceView = (scene.layers > 1) ? scene.layerViews[eye] : scene.view;
 		Vec4f sourceRect = (scene.layers > 1) ? FullRect : Vec4f(float(eye) * 0.5f, 0.f, 0.5f, 1.f);
+		if(celShading) {
+			useOutlineDepth(m_outlineDepthViews[(scene.layers > 1) ? eye : 0]);
+		}
 
 		VkRenderingAttachmentInfoKHR attachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
 		attachment.imageView = targetView;

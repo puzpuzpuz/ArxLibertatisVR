@@ -111,7 +111,9 @@ bool addDefaultResources(PakReader * reader) {
 		filter.emplace_back("speech/english");
 	}
 	
-	const char * const directories[] = { "editor", "game", "graph", "localisation", "misc", "sfx", "speech" };
+	const char * const directories[] = {
+		"cel_shading", "editor", "game", "graph", "localisation", "misc", "sfx", "speech"
+	};
 	const RequiredArchive archives[] = {
 		{ "data", nullptr }, { "loc", nullptr }, { "data2", nullptr }, { "sfx", nullptr }, { "speech", &speechFilter }
 	};

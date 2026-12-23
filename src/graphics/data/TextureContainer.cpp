@@ -53,6 +53,8 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include <string>
 #include <utility>
 
+#include <boost/algorithm/string/predicate.hpp>
+
 #include "graphics/Renderer.h"
 #include "graphics/texture/Texture.h"
 
@@ -120,11 +122,72 @@ TextureContainer::~TextureContainer() {
 	
 }
 
+//! Textures for cel shading have the same names as the ones they replace in this directory
+static const std::string_view celShadingDirectory = "cel_shading";
+
+/*!
+ * \return the name of the variant of a texture for cel shading, or an empty path if there is none or it is not needed
+ */
+static res::path findCelShadingTexture(const res::path & name, bool compressed) {
+	
+	if(!GRenderer->usesCelShading()) {
+		return res::path();
+	}
+	
+	res::path variant = res::path(celShadingDirectory) / name;
+	for(std::string_view ext : { ".ktx", ".png" }) {
+		res::path file = variant;
+		if((compressed || ext != ".ktx") && g_resources->getFile(file.append(ext))) {
+			return variant;
+		}
+	}
+	
+	return res::path();
+}
+
+void TextureContainer::updateCelShading() {
+	
+	size_t count = 0;
+	for(TextureContainer * texture = g_ptcTextureList; texture; texture = texture->m_pNext) {
+		if(!texture->m_pTexture || texture->m_pTexture->getFileName().empty()) {
+			continue;
+		}
+		bool current = boost::starts_with(texture->m_pTexture->getFileName().string(), celShadingDirectory);
+		bool wanted = !findCelShadingTexture(texture->m_texName, texture->canUseCompressed()).empty();
+		if(current != wanted) {
+			texture->LoadFile(texture->m_texName);
+			count++;
+		}
+	}
+	
+	if(count) {
+		LogInfo << "Reloaded " << count << " textures for cel shading " << (GRenderer->usesCelShading() ? "on" : "off");
+	}
+	
+}
+
+bool TextureContainer::canUseCompressed() const {
+	return !(m_dwFlags & Intensity) && GRenderer->supportsASTC();
+}
+
 bool TextureContainer::LoadFile(const res::path & strPathname) {
+	
+	res::path celShadingPath = findCelShadingTexture(strPathname, canUseCompressed());
+	if(!celShadingPath.empty()) {
+		if(loadTextureFile(celShadingPath)) {
+			return true;
+		}
+		LogWarning << "Using the original texture instead of " << celShadingPath;
+	}
+	
+	return loadTextureFile(strPathname);
+}
+
+bool TextureContainer::loadTextureFile(const res::path & strPathname) {
 	
 	res::path ktxPath;
 	bool hasKtx = false;
-	if(!(m_dwFlags & Intensity) && GRenderer->supportsASTC()) {
+	if(canUseCompressed()) {
 		ktxPath = strPathname;
 		ktxPath.append(".ktx");
 		hasKtx = g_resources->getFile(ktxPath) != nullptr;

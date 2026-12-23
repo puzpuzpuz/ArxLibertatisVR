@@ -706,7 +706,7 @@ void ConfuseSpell::Update() {
 		light->intensity = 1.3f;
 		light->fallstart = 180.f;
 		light->fallend   = 420.f;
-		light->rgb = Color3f(0.3f, 0.3f, 0.5f) + Color3f(0.2f, 0.f, 0.2f) * randomColor3f();
+		light->rgb = Color3f(0.3f, 0.3f, 0.5f) + Color3f(0.2f, 0.f, 0.2f) * randomFlickerColor();
 		light->pos = eCurPos;
 		light->duration = 200ms;
 		light->extras = 0;
