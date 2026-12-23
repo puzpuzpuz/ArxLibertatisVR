@@ -2263,7 +2263,8 @@ half4_t psColorGradingSubpass(BlitOutput input) : SV_Target {
 R"HLSL(
 #ifdef CEL_SHADING
 /*
- * Color grading for cel shading, with ink outlines from the scene depth
+ * Color grading for cel shading, with ink outlines from the scene depth. Panels of the interface in the scene (the held
+ * book, the inventory) stay as they are, the scene alpha is 1 there: see setSceneEffectsExcluded().
  */
 
 #ifdef CEL_SHADING_ARRAY
@@ -2346,7 +2347,7 @@ half4_t psCelShading(BlitOutput input) : SV_Target {
 	float3 unbloomed = scene.rgb;
 #endif
 
-	// Also the held book, see the end of psMain() for cel shading
+	// See the end of psMain() for cel shading
 	bool model = scene.a > 4.0 / 255;
 	float ink = inkOutline(input.uv, layer, model);
 	// Flames and other glowing sprites cover the lines but are not in the depth. Surfaces hardly ever get this bright.
@@ -2365,6 +2366,7 @@ half4_t psCelShading(BlitOutput input) : SV_Target {
 	color = lerp(color, 1, smoothstep(0.7, 1, min(unbloomed.r, min(unbloomed.g, unbloomed.b))));
 
 	color *= 1 - ink * 0.846;
+	color = lerp(color, unbloomed, saturate(scene.a * 1.1 - 0.1));
 
 	return half4_t(dither(half3_t(color), input.position.xy), half_t(1));
 }

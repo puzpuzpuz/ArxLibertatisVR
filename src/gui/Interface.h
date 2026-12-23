@@ -203,6 +203,21 @@ void ARX_INTERFACE_DrawNumber(const Vec2f & pos, long num, Color color, float sc
 void InventoryOpenClose(unsigned long t);
 
 float getInterfaceScale(float scaleFactor, bool roundToInteger);
+
+/*!
+ * \return true if only parts of the HUD are shown, each on its own panel in VR (see getVRHudAreas), in the drawn style
+ *         of cel shading
+ */
+bool usesDrawnHudPanels();
+
+/*!
+ * The panels have a fixed size, where a larger scale of the HUD only makes them sharper. The images for cel shading have
+ * the detail for it.
+ *
+ * \return how many times larger than configured the HUD is drawn for this, 1 if not usesDrawnHudPanels()
+ */
+float getHudDetail();
+
 TextureStage::FilterMode getInterfaceTextureFilter();
 
 extern bool g_cursorOverBook;

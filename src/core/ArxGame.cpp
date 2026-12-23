@@ -1305,8 +1305,10 @@ void ArxGame::doFrame() {
 		m_wasResized = false;
 		MenuReInitAll();
 		AdjustUI();
-		g_hudRoot.recalcScale();
 	}
+	
+	// Every frame, it also depends on the state of VR and cel shading (see getHudDetail)
+	g_hudRoot.recalcScale();
 
 	// Manages Splash Screens if needed
 	if(HandleGameFlowTransitions()) {

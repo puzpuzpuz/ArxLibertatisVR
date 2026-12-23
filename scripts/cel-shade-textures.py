@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Draw flat tones and ink lines into the 3D textures of Arx Fatalis for the "Cel shading" video option.
+Draw flat tones and ink lines into the 3D textures and icons of Arx Fatalis for the "Cel shading" video option.
 
-The inputs are directories or .zip archives with graph/obj3d/ textures, for example the unpacked .pak files of the game
-or HD texture packs, later ones override earlier ones. The results are written to <output>/cel_shading/. Copy that
-directory into the data directory of the game, next to graph/. The game uses these textures instead of the ones with the
-same names while cel shading is enabled, the originals are not changed.
+The inputs are directories or .zip archives with graph/obj3d/ textures and graph/interface/ icons, for example the
+unpacked .pak files of the game or HD texture packs, later ones override earlier ones. The results are written to
+<output>/cel_shading/. Copy that directory into the data directory of the game, next to graph/. The game uses these
+textures instead of the ones with the same names while cel shading is enabled, the originals are not changed.
 
 Requires Python 3.9+, Pillow, numpy, opencv-python(-headless), and astcenc for the .ktx files used on Quest.
 
@@ -41,6 +41,16 @@ DETAIL_AMOUNT = 0.2  # How much of the fine details stays
 MODEL_INK = 0.8  # Lighter lines for models, they are seen up close
 
 MODEL_PREFIXES = ("npc_", "item", "weap", "arm", "fix")
+
+# Icons are enlarged, the game shows them in the size of the originals. The other images of the interface (gauges, bags,
+# containers) come with the game, see draw-cel-shading-hud.py.
+ICON_SCALE = 4
+ICON_OVERSAMPLING = 2
+ICON_TONES = 5  # Number of tones from black to white
+ICON_LINE = 1.0  # Width of the outlines in pixels of the original
+ICON_PREFIXES = ("graph/interface/icons/", "graph/interface/cursors/", "graph/interface/bars/aim_",
+                 "graph/interface/bars/flash_")
+ICON_INK = (0.055, 0.045, 0.06)
 
 # Importing the optimizer should not leave files in the source tree
 sys.dont_write_bytecode = True
@@ -171,6 +181,96 @@ def cel_shade(rgb: np.ndarray, line_width: float, ink_amount: float) -> np.ndarr
     return (result[border:border + h, border:border + w] * 255 + 0.5).astype(np.uint8)
 
 
+def smoothstep(low: float, high: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def fill_small_holes(rgb: np.ndarray, shape: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Black is transparent in the originals, but black dots inside an icon belong to it. Dithering becomes a shade."""
+    h, w = shape.shape
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((shape == 0).astype(np.uint8), connectivity=4)
+    dots = np.zeros_like(shape)
+    shape = shape.copy()
+    for i in range(1, count):
+        x, y, width, height, area = stats[i]
+        if area <= 6 and x > 0 and y > 0 and x + width < w and y + height < h:
+            shape[labels == i] = 1
+            if area == 1:
+                dots[labels == i] = 1
+    if dots.sum() > 20:
+        dithered = cv2.dilate(dots, np.ones((3, 3), np.uint8)) * shape
+        weight = cv2.blur(shape, (3, 3))
+        average = cv2.blur(rgb * shape[..., None], (3, 3)) / np.maximum(weight, 1e-3)[..., None]
+        rgb = np.where(dithered[..., None] > 0, average, rgb)
+    return rgb, shape
+
+
+def extend_colors(rgb: np.ndarray, known: np.ndarray, distance: int) -> np.ndarray:
+    """Continue the colors at the edge into the transparent part."""
+    rgb = rgb * known[..., None]
+    known = known.copy()
+    kernel = np.ones((3, 3), np.float32)
+    for _ in range(distance):
+        total = cv2.filter2D(rgb, -1, kernel, borderType=cv2.BORDER_CONSTANT)
+        weight = cv2.filter2D(known, -1, kernel, borderType=cv2.BORDER_CONSTANT)
+        new = (known == 0) & (weight > 0)
+        rgb[new] = total[new] / weight[new][:, None]
+        known[new] = 1
+    return rgb
+
+
+def cel_shade_icon(rgb: np.ndarray, line_width: float, ink_amount: float) -> np.ndarray:
+    """
+    Draw a small icon as a large one with smooth edges, a few flat tones and an ink outline. Black is transparent.
+    Returns RGBA.
+    """
+    rgb = rgb.astype(np.float32) / 255
+    shape = (rgb.max(axis=2) > 0).astype(np.float32)
+    rgb, shape = fill_small_holes(rgb, shape)
+    rgb = extend_colors(rgb, (rgb.max(axis=2) > 0).astype(np.float32) * shape, 6)
+    border = 2  # In case the icon touches the edges
+    rgb = cv2.copyMakeBorder(rgb, border, border, border, border, cv2.BORDER_REPLICATE)
+    shape = cv2.copyMakeBorder(shape, border, border, border, border, cv2.BORDER_CONSTANT)
+
+    scale = ICON_SCALE * ICON_OVERSAMPLING
+    h, w = shape.shape
+    size = (w * scale, h * scale)
+    inside = blur(cv2.resize(shape, size, interpolation=cv2.INTER_NEAREST), scale * 0.62) > 0.5
+
+    # Merge the pixels into areas
+    color = blur(cv2.resize(rgb, size, interpolation=cv2.INTER_NEAREST), scale * 0.42)
+    color = np.clip(color * 255 + 0.5, 0, 255).astype(np.uint8)
+    for _ in range(3):
+        color = cv2.bilateralFilter(color, 0, 26, scale * 0.9)
+    lab = cv2.cvtColor(color.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+    lightness = lab[..., 0] / 100
+    light = 1.12 * lightness ** 0.86
+    level = light * ICON_TONES
+    tones = (np.floor(level) + smoothstep(0.34, 0.66, level - np.floor(level))) / ICON_TONES
+    lab[..., 0] = np.clip(0.25 * light + 0.75 * tones, 0, 1) * 100
+    lab[..., 1:] *= 1.22
+    flat = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
+
+    # Ink in the dark places, and around the icon
+    crease = blur(lightness, scale * 1.1) - blur(lightness, scale * 0.35)
+    crease = smoothstep(0.035, 0.11, crease) * (1 - smoothstep(0.3, 0.62, lightness)) * ink_amount
+    flat *= 1 - 0.75 * crease[..., None]
+    distance = (cv2.distanceTransform(inside.astype(np.uint8), cv2.DIST_L2, 5)
+                - cv2.distanceTransform((~inside).astype(np.uint8), cv2.DIST_L2, 5))
+    half_line = 0.5 * ICON_LINE * line_width * scale
+    coverage = smoothstep(-half_line - 0.7, -half_line + 0.7, distance)
+    outline = 1 - smoothstep(half_line * 0.4 - 1, half_line * 0.4 + 1, distance)
+    flat = flat * (1 - outline[..., None]) + np.array(ICON_INK, np.float32) * outline[..., None]
+
+    result = np.dstack([flat * coverage[..., None], coverage]).astype(np.float32)
+    result = cv2.resize(result, (w * ICON_SCALE, h * ICON_SCALE), interpolation=cv2.INTER_AREA)
+    border *= ICON_SCALE
+    result = result[border:-border, border:-border]
+    result[..., :3] /= np.maximum(result[..., 3:], 1e-4)
+    return (np.clip(result, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
 class BakedTexture:
     """Hands an image to convert_one() of the optimizer."""
 
@@ -179,6 +279,10 @@ class BakedTexture:
 
     def read_bytes(self, src: str, inner: str) -> bytes:
         return self.data
+
+
+def is_icon(rel_stem: str) -> bool:
+    return rel_stem.endswith("[icon]") or rel_stem.startswith(ICON_PREFIXES)
 
 
 def init_worker() -> None:
@@ -191,6 +295,18 @@ def init_worker() -> None:
 def convert(rel_stem: str, src: str, inner: str, ext: str, args: argparse.Namespace, astcenc: str, tmp_root: str) -> int:
     """Convert one texture, returns the size of the new file."""
     raw_bytes = reader.read_bytes(src, inner)
+    out_dir = Path(args.output) / OUTPUT_DIR
+    out_path = out_dir / f"{rel_stem}.{args.format}"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if is_icon(rel_stem):
+        # Small, and compression would blur the outlines: always .png
+        out_path = out_dir / f"{rel_stem}.png"
+        rgb = np.asarray(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
+        icon = cel_shade_icon(rgb, args.line_width, args.ink)
+        Image.fromarray(icon, "RGBA").save(out_path, optimize=True)
+        return out_path.stat().st_size
+
     image, has_alpha, _ = optimizer.prepare_image(raw_bytes, rel_stem, ext, MAX_SIZE, 0.0)
 
     is_model = os.path.basename(rel_stem).startswith(MODEL_PREFIXES) or "/interactive/" in rel_stem
@@ -202,15 +318,11 @@ def convert(rel_stem: str, src: str, inner: str, ext: str, args: argparse.Namesp
             alpha = alpha.resize(result.size, Image.Resampling.BICUBIC)
         result.putalpha(alpha)
 
-    out_dir = Path(args.output) / OUTPUT_DIR
     png = io.BytesIO()
     result.save(png, format="PNG", compress_level=6 if args.format == "png" else 1)
     if args.format == "png":
-        out_path = out_dir / f"{rel_stem}.png"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(png.getvalue())
     else:
-        out_path = out_dir / f"{rel_stem}.ktx"
         optimizer.convert_one(rel_stem, "", "", ".png", BakedTexture(png.getvalue()), out_dir, astcenc,
                               args.opaque_block, args.alpha_block, args.quality, MAX_SIZE, 0.0,
                               False, 0, args.opaque_block, tmp_root)
@@ -244,7 +356,10 @@ def main() -> int:
     jobs = []
     compressed = 0
     for rel_stem, (src, inner, ext) in sorted(textures.items()):
-        if not rel_stem.startswith("graph/obj3d/") or tool.is_ui_icon(rel_stem):
+        if is_icon(rel_stem):
+            if ext != ".bmp":  # The others are not transparent and not used
+                continue
+        elif not rel_stem.startswith("graph/obj3d/"):
             continue
         if ext == ".ktx":
             compressed += 1
@@ -253,7 +368,7 @@ def main() -> int:
     if compressed:
         print(f"  Warning: ignored {compressed} .ktx textures, use the images they were made from")
     if not jobs:
-        print("No graph/obj3d/ textures found in the inputs", file=sys.stderr)
+        print("No graph/obj3d/ textures or icons found in the inputs", file=sys.stderr)
         return 1
     print(f"Drawing {len(jobs)} textures as {args.format}, {args.jobs} jobs")
 

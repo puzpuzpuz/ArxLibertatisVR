@@ -56,6 +56,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include <boost/algorithm/string/predicate.hpp>
 
 #include "graphics/Renderer.h"
+#include "graphics/image/Image.h"
 #include "graphics/texture/Texture.h"
 
 #include "io/resource/ResourcePath.h"
@@ -166,6 +167,19 @@ void TextureContainer::updateCelShading() {
 	
 }
 
+//! Find an uncompressed image by its name without an extension
+static bool findImageFile(const res::path & name, res::path & file) {
+	
+	file = name;
+	bool found = g_resources->getFile(file.append(".png")) != nullptr;
+	found = found || g_resources->getFile(file.set_ext("jpg"));
+	found = found || g_resources->getFile(file.set_ext("jpeg"));
+	found = found || g_resources->getFile(file.set_ext("bmp"));
+	found = found || g_resources->getFile(file.set_ext("tga"));
+	
+	return found;
+}
+
 bool TextureContainer::canUseCompressed() const {
 	return !(m_dwFlags & Intensity) && GRenderer->supportsASTC();
 }
@@ -174,16 +188,34 @@ bool TextureContainer::LoadFile(const res::path & strPathname) {
 	
 	res::path celShadingPath = findCelShadingTexture(strPathname, canUseCompressed());
 	if(!celShadingPath.empty()) {
-		if(loadTextureFile(celShadingPath)) {
+		
+		/*
+		 * The interface is laid out with the size of the images, the ones for cel shading have more pixels: keep the
+		 * original size. Not needed for the textures of the 3D scene, where only the texture coordinates matter.
+		 */
+		bool keepSize = !boost::starts_with(strPathname.string(), "graph/obj3d/textures/");
+		Image original;
+		if(keepSize) {
+			res::path file;
+			if(!findImageFile(strPathname, file) || !original.load(file)) {
+				original.reset();
+			}
+		}
+		
+		if((!keepSize || original.isValid()) && loadTextureFile(celShadingPath, true)) {
+			if(keepSize) {
+				m_size = Vec2i(s32(original.getWidth()), s32(original.getHeight()));
+			}
 			return true;
 		}
+		
 		LogWarning << "Using the original texture instead of " << celShadingPath;
 	}
 	
-	return loadTextureFile(strPathname);
+	return loadTextureFile(strPathname, !(m_dwFlags & NoMipmap));
 }
 
-bool TextureContainer::loadTextureFile(const res::path & strPathname) {
+bool TextureContainer::loadTextureFile(const res::path & strPathname, bool mipmaps) {
 	
 	res::path ktxPath;
 	bool hasKtx = false;
@@ -193,20 +225,10 @@ bool TextureContainer::loadTextureFile(const res::path & strPathname) {
 		hasKtx = g_resources->getFile(ktxPath) != nullptr;
 	}
 
-	auto findUncompressedPath = [&strPathname](res::path & outPath) {
-		outPath = strPathname;
-		bool found = g_resources->getFile(outPath.append(".png")) != nullptr;
-		found = found || g_resources->getFile(outPath.set_ext("jpg"));
-		found = found || g_resources->getFile(outPath.set_ext("jpeg"));
-		found = found || g_resources->getFile(outPath.set_ext("bmp"));
-		found = found || g_resources->getFile(outPath.set_ext("tga"));
-		return found;
-	};
-
 	res::path tempPath;
 	bool foundFallback = false;
 	if(!hasKtx) {
-		foundFallback = findUncompressedPath(tempPath);
+		foundFallback = findImageFile(strPathname, tempPath);
 		if(!foundFallback) {
 			LogError << strPathname << " not found";
 			return false;
@@ -221,7 +243,7 @@ bool TextureContainer::loadTextureFile(const res::path & strPathname) {
 	
 	Texture::TextureFlags baseFlags = 0;
 	
-	if(!(m_dwFlags & NoMipmap)) {
+	if(mipmaps) {
 		baseFlags |= Texture::HasMipmaps;
 	}
 	
@@ -235,7 +257,7 @@ bool TextureContainer::loadTextureFile(const res::path & strPathname) {
 			loaded = true;
 		} else {
 			LogWarning << "Failed to load compressed texture " << ktxPath << ", falling back to uncompressed";
-			foundFallback = findUncompressedPath(tempPath);
+			foundFallback = findImageFile(strPathname, tempPath);
 		}
 	}
 
@@ -305,6 +327,9 @@ bool TextureContainer::CreateHalo() {
 	
 	Image srcImage;
 	res::path srcPath = m_pTexture->getFileName();
+	if(boost::starts_with(srcPath.string(), celShadingDirectory) && !findImageFile(m_texName, srcPath)) {
+		return false;
+	}
 	if(srcPath.ext() == ".ktx") {
 		bool loaded = false;
 		for(const char * ext : { "png", "jpg", "jpeg", "bmp", "tga" }) {

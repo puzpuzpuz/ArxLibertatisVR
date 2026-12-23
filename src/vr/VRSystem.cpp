@@ -1977,21 +1977,33 @@ void VRSystem::drawWristIconBackings() {
 	{
 		UseRenderState state(render2D().blend(BlendInvDstAlpha, BlendOne));
 		const Color backing(12, 12, 20, 200); // Premultiplied, like the menus at the hands
-		const size_t Segments = 32;
+		const size_t Segments = 64;
 		for(const Rect * icon : icons) {
 			if(icon->empty()) {
 				continue;
 			}
 			Vec2f center = Rectf(*icon).center();
 			float radius = 0.5f * float(std::min(icon->width(), icon->height()));
+			auto vertex = [&](size_t i, const VRBackingRing & ring) {
+				float angle = glm::two_pi<float>() * float(i) / float(Segments);
+				Vec2f rim = center + Vec2f(std::cos(angle), std::sin(angle)) * ring.radius;
+				return TexturedVertex(Vec3f(rim, 0.f), 1.f, ring.color.toRGBA(), Vec2f(0.f));
+			};
+			std::vector<VRBackingRing> rings = getVRBackingRings(radius, areas.hudScale, 1.f, backing);
 			TexturedVertex fan[Segments + 2];
 			fan[0] = TexturedVertex(Vec3f(center, 0.f), 1.f, backing.toRGBA(), Vec2f(0.f));
 			for(size_t i = 0; i <= Segments; i++) {
-				float angle = glm::two_pi<float>() * float(i) / float(Segments);
-				Vec2f rim = center + Vec2f(std::cos(angle), std::sin(angle)) * radius;
-				fan[i + 1] = TexturedVertex(Vec3f(rim, 0.f), 1.f, backing.toRGBA(), Vec2f(0.f));
+				fan[i + 1] = vertex(i, rings.front());
 			}
 			EERIEDRAWPRIM(Renderer::TriangleFan, fan, Segments + 2);
+			for(size_t ring = 1; ring < rings.size(); ring++) {
+				TexturedVertex strip[2 * (Segments + 1)];
+				for(size_t i = 0; i <= Segments; i++) {
+					strip[2 * i] = vertex(i, rings[ring - 1]);
+					strip[2 * i + 1] = vertex(i, rings[ring]);
+				}
+				EERIEDRAWPRIM(Renderer::TriangleStrip, strip, 2 * (Segments + 1));
+			}
 		}
 	}
 	{
@@ -2122,7 +2134,8 @@ void VRSystem::updateGamePanels() {
 		updateUIPlacement(true);
 		// Only an open container in the game: twice as big, its items were too small to pick (user request)
 		const float ContainerScale = 2.f;
-		addScreenPanel(areas.screen, isVRInterfaceOpen(), false, config.vr.showHud ? 1.f : ContainerScale);
+		float scale = config.vr.showHud ? 1.f : ContainerScale / getHudDetail();
+		addScreenPanel(areas.screen, isVRInterfaceOpen(), false, scale);
 	}
 	updateWristPanels(areas);
 	updateLootPanel(areas);
@@ -2625,7 +2638,7 @@ void VRSystem::updateBookPanel(const VRHudAreas & areas) {
 		m_bookCoverSize = Vec2f(float(area.width()), float(area.height())) * m_bookPixelSize;
 	} else {
 		m_bookPixelSize = Width / float(area.width());
-		float margin = 2.f * 24.f * areas.hudScale; // The bookmarks around the cover, see getVRHudAreas
+		float margin = 2.f * areas.bookMargin;
 		m_bookCoverSize = Vec2f(float(area.width()) - margin, float(area.height()) - margin) * m_bookPixelSize;
 	}
 

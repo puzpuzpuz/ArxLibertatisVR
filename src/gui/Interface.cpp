@@ -2131,6 +2131,24 @@ float getInterfaceScale(float scaleFactor, bool roundToInteger) {
 	return scale;
 }
 
+bool usesDrawnHudPanels() {
+	#if ARX_HAVE_OPENXR
+	return isVRMotionControlled() && !config.vr.showHud && GRenderer->usesCelShading();
+	#else
+	return false;
+	#endif
+}
+
+float getHudDetail() {
+	
+	if(!usesDrawnHudPanels()) {
+		return 1.f;
+	}
+	
+	float scale = getInterfaceScale(config.interface.hudScale, config.interface.hudScaleInteger);
+	return std::max(1.f, std::floor(minSizeRatio() / scale));
+}
+
 TextureStage::FilterMode getInterfaceTextureFilter() {
 	switch(config.interface.scaleFilter) {
 		case UIFilterNearest:  return TextureStage::FilterNearest;

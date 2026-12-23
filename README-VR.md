@@ -92,17 +92,21 @@ Options → Video → Cel shading (`cel_shading=true` in the `[video]` section o
 in a few steps, ink outlines, slightly darker characters and torches that do not flicker. It is off by default and needs
 the Vulkan renderer (`renderer=Vulkan`), as on Quest.
 
-The flat colors and ink lines on the surfaces are part of the textures. They are not included, make them from the
-textures of the game or of a texture pack with a script. It needs Python with Pillow, numpy and OpenCV
-(`opencv-python-headless`), and [astcenc](https://github.com/ARM-software/astc-encoder) for Quest:
+The gauges, the bags and the containers are drawn in the same style, and in VR the inventory and the icons at the hands
+are shown with more detail. These images come with the game, `scripts/draw-cel-shading-hud.py` draws them.
+
+The flat colors and ink lines on the surfaces and on the icons of items, spells and runes are part of the textures. They
+are not included, make them from the textures of the game or of a texture pack with a script. It needs Python with
+Pillow, numpy and OpenCV (`opencv-python-headless`), and [astcenc](https://github.com/ARM-software/astc-encoder) for
+Quest:
 
 ```
-python3 scripts/cel-shade-textures.py --format ktx -o out <directory or .zip with graph/obj3d>
+python3 scripts/cel-shade-textures.py --format ktx -o out <directory or .zip with graph>
 ```
 
 Use `--format png` for the desktop. Then copy `out/cel_shading` into the data directory of the game, next to `graph`. The
 original textures stay as they are and are used again when the option is off. Without the new textures only the light, the
-colors and the outlines change.
+colors, the outlines and the frames of the interface change.
 
 ## Known issues
 

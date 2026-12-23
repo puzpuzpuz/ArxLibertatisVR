@@ -287,7 +287,9 @@ void ARX_INTERFACE_RenderCursor(bool flag) {
 	}
 	
 	float iconScale = g_hudRoot.getScale();
-	float cursorScale = getInterfaceScale(config.interface.cursorScale, config.interface.cursorScaleInteger);
+	// The same size relative to the inventory, but not to the book, which has its own scale
+	float detail = ((player.Interface & INTER_PLAYERBOOK) || g_note.isOpen()) ? 1.f : getHudDetail();
+	float cursorScale = getInterfaceScale(config.interface.cursorScale, config.interface.cursorScaleInteger) * detail;
 	
 	if(SpecialCursor || !PLAYER_MOUSELOOK_ON || g_draggedEntity || MAGICMODE
 	   || (FlyingOverIO && !g_cursorOverBook && eMouseState != MOUSE_IN_NOTE
@@ -349,15 +351,13 @@ void ARX_INTERFACE_RenderCursor(bool flag) {
 				break;
 			case CURSOR_COMBINEOFF:
 				surf = cursorTargetOff;
-				mousePos.x -= 16.f;
-				mousePos.y -= 16.f;
+				mousePos -= Vec2f(16.f) * detail;
 				break;
 			case CURSOR_COMBINEON:
 				surf = cursorTargetOn;
 				arx_assert(surf);
 				
-				mousePos.x -= 16.f;
-				mousePos.y -= 16.f;
+				mousePos -= Vec2f(16.f) * detail;
 				break;
 			case CURSOR_INTERACTION_ON: {
 				cursorAnimatedHand.update1();
@@ -367,7 +367,7 @@ void ARX_INTERFACE_RenderCursor(bool flag) {
 			case CURSOR_READY_WEAPON: {
 				surf = cursorReadyWeapon;
 				arx_assert(surf);
-				mousePos -= surf->size() / s32(2);
+				mousePos -= Vec2f(surf->size() / s32(2)) * detail;
 				break;
 			}
 			default:
@@ -480,7 +480,8 @@ void ARX_INTERFACE_RenderCursor(bool flag) {
 						
 						if(tcc && tcc != tc) { // to avoid movable double red cross...
 							Vec2f size = Vec2f(tcc->m_size) * cursorScale;
-							EERIEDrawBitmap(Rectf(Vec2f(pos.x + 16, pos.y), size.x, size.y), 0.00001f, tcc, Color::white);
+							EERIEDrawBitmap(Rectf(Vec2f(pos.x + 16 * detail, pos.y), size.x, size.y), 0.00001f, tcc,
+							                Color::white);
 						}
 					}
 					

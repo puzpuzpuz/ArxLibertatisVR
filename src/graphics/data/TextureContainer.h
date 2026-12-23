@@ -156,7 +156,7 @@ private:
 	//! \return true if ASTC textures can be used for this one
 	[[nodiscard]] bool canUseCompressed() const;
 	
-	bool loadTextureFile(const res::path & strPathname);
+	bool loadTextureFile(const res::path & strPathname, bool mipmaps);
 	
 	TextureContainer * TextureHalo;
 	
