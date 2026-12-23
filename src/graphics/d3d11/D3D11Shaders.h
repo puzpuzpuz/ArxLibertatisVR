@@ -1876,6 +1876,7 @@ PSOutput psMain(PSInput input) {
 	#ifdef WORLD_ICE
 	// Ice also needs the tangent frame without a relief map, which leaves the relief parameters at zero
 	float2 innerOffset = float2(0, 0);
+	half_t innerStrength = half_t(0); // No deeper layer without a usable tangent frame, for example on glowing polygons
 	bool tangentFrame = normalLength > 0.01;
 	#else
 	bool tangentFrame = relief && (reliefParams.y > 0 || reliefParams.x > 0);
@@ -1895,6 +1896,7 @@ PSOutput psMain(PSInput input) {
 			[branch] if(abs(det) > 1e-20 && uvPerWorld > 0) {
 				innerOffset = -float2(dot(gradU, viewDir), dot(gradV, viewDir)) / det
 				              * (0.08 / uvPerWorld / max(dot(viewDir, normal), 0.25));
+				innerStrength = half_t(0.4);
 			}
 		}
 		#endif
@@ -2004,7 +2006,7 @@ PSOutput psMain(PSInput input) {
 		// A deeper layer of the ice seen through the surface
 		half3_t inner = half3_t(texture0.SampleGrad(sampler0, uv0 + innerOffset, dx0, dy0).rgb);
 		half3_t deep = inner * half3_t(0.35, 0.52, 0.7) * min(lighting, half_t(1));
-		color.rgb = lerp(color.rgb, deep, half_t(0.4) * iceMask);
+		color.rgb = lerp(color.rgb, deep, innerStrength * iceMask);
 		// Cold tint
 		color.rgb *= lerp(half3_t(1, 1, 1), half3_t(0.75, 0.88, 1), half_t(0.6) * iceMask);
 		// Cold light at grazing angles, where ice reflects most
