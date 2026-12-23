@@ -1298,7 +1298,8 @@ cbuffer GradingConstants : register(b5) {
 	float4 gradeHighlights; // rgb = color offset in bright areas
 	float4 gradeTone;      // x = exposure, y = gamma (< 1 brightens dark areas), z = contrast pivot
 	#ifdef CEL_SHADING
-	float4 celView;        // x, y = 1 / distance from the depth: (depth - x) * y, z = size of a pixel at distance 1
+	float4 celView;        // x, y = 1 / distance from the depth: (depth - x) * y, z = size of a pixel at distance 1,
+	                       // w = 1 if the scene has both eyes side by side
 	#endif
 };
 
@@ -2264,7 +2265,8 @@ R"HLSL(
 #ifdef CEL_SHADING
 /*
  * Color grading for cel shading, with ink outlines from the scene depth. Panels of the interface in the scene (the held
- * book, the inventory) stay as they are, the scene alpha is 1 there: see setSceneEffectsExcluded().
+ * book, the inventory, the menus at the hands) stay as they are, the scene alpha is how much they cover: see
+ * setSceneEffectsExcluded().
  */
 
 #ifdef CEL_SHADING_ARRAY
@@ -2294,6 +2296,13 @@ float inkOutline(float2 uv, uint layer, bool model) {
 	#endif
 	float2 pixel = 1 / float2(width, height);
 	float2 texel = floor(uv * float2(width, height));
+
+	#ifndef CEL_SHADING_ARRAY
+	// The two texels at the inner edge of an eye would be compared with the other eye next to it
+	if(celView.w != 0 && abs(texel.x + 0.5 - 0.5 * float(width)) < 2) {
+		return 0;
+	}
+	#endif
 
 	// Texels -2 to 3 around the pixel, four in each: x = (0, 1), y = (1, 1), z = (1, 0), w = (0, 0)
 	float4 g00 = OUTLINE_GATHER(-1, -1), g10 = OUTLINE_GATHER(1, -1), g20 = OUTLINE_GATHER(3, -1);
@@ -2351,6 +2360,7 @@ half4_t psCelShading(BlitOutput input) : SV_Target {
 	bool model = scene.a > 4.0 / 255;
 	float ink = inkOutline(input.uv, layer, model);
 	// Flames and other glowing sprites cover the lines but are not in the depth. Surfaces hardly ever get this bright.
+	// Dark smoke and water are not in the depth either: nothing tells them apart here, the lines stay visible in them.
 	ink *= 1 - smoothstep(0.88, 1, max(unbloomed.r, max(unbloomed.g, unbloomed.b)));
 
 	float3 color = applyColorGrading(half3_t(saturate(scene.rgb)), input.uv).rgb * 1.2;

@@ -286,9 +286,8 @@ void ARX_INTERFACE_RenderCursor(bool flag) {
 		iHighLight = 0;
 	}
 	
-	float iconScale = g_hudRoot.getScale();
-	// The same size relative to the inventory, but not to the book, which has its own scale
-	float detail = ((player.Interface & INTER_PLAYERBOOK) || g_note.isOpen()) ? 1.f : getHudDetail();
+	float iconScale = getCursorIconScale();
+	float detail = getCursorDetail();
 	float cursorScale = getInterfaceScale(config.interface.cursorScale, config.interface.cursorScaleInteger) * detail;
 	
 	if(SpecialCursor || !PLAYER_MOUSELOOK_ON || g_draggedEntity || MAGICMODE

@@ -2004,7 +2004,7 @@ void VulkanRenderer::beginRendering() {
 			if(pending.color) {
 				clearValues[0].color = pending.colorValue;
 			}
-			if(m_sceneMobileBloom) {
+			if(usesSceneAlphaMask()) {
 				// Alpha = 0 marks normal scene pixels eligible for bloom; held book/note writes alpha = 1
 				clearValues[0].color.float32[3] = 0.f;
 			}
@@ -2113,7 +2113,7 @@ void VulkanRenderer::beginRendering() {
 	if(pending.color) {
 		color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		color.clearValue.color = pending.colorValue;
-		if(m_inScene && m_sceneMobileBloom) {
+		if(m_inScene && usesSceneAlphaMask()) {
 			color.clearValue.color.float32[3] = 0.f;
 		}
 	} else if(m_inScene && m_sceneMobileBloom) {
@@ -2447,7 +2447,7 @@ void VulkanRenderer::Clear(BufferFlags bufferFlags, Color clearColor, float clea
 		attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		attachment.colorAttachment = 0;
 		attachment.clearValue.color = { { color.r, color.g, color.b,
-		                                  (m_inScene && m_sceneMobileBloom) ? 0.f : color.a } };
+		                                  (m_inScene && usesSceneAlphaMask()) ? 0.f : color.a } };
 	}
 	if(bufferFlags & DepthBuffer) {
 		VkClearAttachment & attachment = attachments[count++];

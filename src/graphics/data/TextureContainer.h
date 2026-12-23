@@ -159,6 +159,7 @@ private:
 	bool loadTextureFile(const res::path & strPathname, bool mipmaps);
 	
 	TextureContainer * TextureHalo;
+	res::path m_loadedName; //!< The last texture loaded with LoadFile(), can be another one than m_texName
 	
 public:
 

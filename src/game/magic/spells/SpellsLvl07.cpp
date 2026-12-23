@@ -272,9 +272,9 @@ void FireFieldSpell::Update() {
 	if(el) {
 		el->pos = m_pos + Vec3f(0.f, -120.f, 0.f);
 		el->intensity = 4.6f;
-		el->fallstart = Random::getf(150.f, 180.f);
-		el->fallend   = Random::getf(290.f, 320.f);
-		el->rgb = Color3f(1.f, 0.8f, 0.6f) + Color3f(Random::getf(-0.1f, 0.f), 0.f, 0.f);
+		el->fallstart = randomFlicker(150.f, 180.f);
+		el->fallend   = randomFlicker(290.f, 320.f);
+		el->rgb = Color3f(1.f, 0.8f, 0.6f) + Color3f(randomFlicker(-0.1f, 0.f), 0.f, 0.f);
 		el->duration = 600ms;
 		el->extras = 0;
 	}
@@ -419,9 +419,9 @@ void IceFieldSpell::Update() {
 	if(el) {
 		el->pos = m_pos + Vec3f(0.f, -120.f, 0.f);
 		el->intensity = 4.6f;
-		el->fallstart = Random::getf(150.f, 180.f);
-		el->fallend   = Random::getf(290.f, 320.f);
-		el->rgb = Color3f(0.76f, 0.76f, 1.0f) + Color3f(0.f, 0.f, Random::getf(-0.1f, 0.f));
+		el->fallstart = randomFlicker(150.f, 180.f);
+		el->fallend   = randomFlicker(290.f, 320.f);
+		el->rgb = Color3f(0.76f, 0.76f, 1.0f) + Color3f(0.f, 0.f, randomFlicker(-0.1f, 0.f));
 		el->duration = 600ms;
 		el->extras = 0;
 	}

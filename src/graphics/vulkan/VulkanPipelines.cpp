@@ -188,7 +188,7 @@ struct PipelineState {
 	bool depthBias = false;
 	bool wireframe = false;
 	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-	bool premultipliedAlpha = false; //!< The VR interface layer, see setPremultipliedAlphaOutput()
+	bool premultipliedAlpha = false; //!< Alpha is the coverage: the VR interface layer, see setPremultipliedAlphaOutput()
 	bool stencilMark = false; //!< Set the scene stencil to 1: no effects there, see setSceneEffectsExcluded()
 	ShaderVariant shaderVariant = ShaderFull;
 	bool multiview = false; //!< Stereo multiview render pass (viewMask = 0b11)
@@ -1063,8 +1063,12 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	bool multiview = m_inScene && m_sceneMultiview;
 
 	state.premultipliedAlpha = m_premultipliedAlpha && !m_inScene;
+	if(m_inScene && m_celShading && m_sceneEffectsExcluded && m_state.isBlendEnabled()) {
+		// How much a transparent panel covers the scene, psCelShading() leaves out the outlines behind it by that
+		state.premultipliedAlpha = true;
+	}
 	state.stencilMark = stencilMark;
-	if(m_inScene && (m_sceneMobileBloom || m_celShading) && !m_sceneEffectsExcluded) {
+	if(m_inScene && usesSceneAlphaMask() && !m_sceneEffectsExcluded) {
 		/*
 		 * The scene alpha is the bloom mask, 0 for everything but the held book. Cel shading marks models in it with a very
 		 * low value, see psCelShading(). A draw that masks color channels and writes depth turns off LRZ writes on Adreno

@@ -573,7 +573,7 @@ void releaseEntity(GrabHand & hand, Entity & entity, const Vec3f & velocity, boo
 
 //! Show the icon of the dragged entity centered on the cursor (where the game looks for the inventory slot)
 void centerDraggedIcon(const Entity & entity) {
-	g_draggedIconOffset = entity.m_icon ? Vec2f(entity.m_icon->m_size) * (-0.5f * g_hudRoot.getScale()) : Vec2f(0.f);
+	g_draggedIconOffset = entity.m_icon ? Vec2f(entity.m_icon->m_size) * (-0.5f * getCursorIconScale()) : Vec2f(0.f);
 }
 
 //! \return true if an entity can be put into the player inventory

@@ -1759,8 +1759,11 @@ void drawVRHandMenus() {
 	UseRenderState state(render3D().depthWrite(false).blend());
 	// The icons are transparent too: their texture alpha times the vertex alpha (the default ignores the latter)
 	GRenderer->GetTextureStage(0)->setAlphaOp(TextureStage::OpModulate);
+	// Not in the depth: without this the ink lines of the surfaces behind would be drawn over them, see drawInventory()
+	GRenderer->setSceneEffectsExcluded(GRenderer->usesCelShading());
 	drawItemWheel(view);
 	drawStoredSpells(view);
+	GRenderer->setSceneEffectsExcluded(false);
 	GRenderer->GetTextureStage(0)->setAlphaOp(TextureStage::OpSelectArg1);
 }
 

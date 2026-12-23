@@ -294,7 +294,7 @@ void MagicMissileSpell::Update() {
 	for(size_t i = 0; i < m_lights.size(); i++) {
 		EERIE_LIGHT * light = lightHandleGet(m_lights[i]);
 		if(light) {
-			light->intensity = 0.7f + 2.3f * Random::getf(0.5f, 1.0f);
+			light->intensity = 0.7f + 2.3f * randomFlicker(0.5f, 1.0f);
 			light->pos = m_missiles[i]->eCurPos;
 			light->creationTime = g_gameTime.now();
 		}
@@ -374,7 +374,7 @@ void IgnitSpell::Launch() {
 			
 			EERIE_LIGHT * effectLight = dynLightCreate(entry.m_effectLight);
 			if(effectLight) {
-				effectLight->intensity = Random::getf(0.7f, 2.7f);
+				effectLight->intensity = randomFlicker(0.7f, 2.7f);
 				effectLight->fallend = 400.f;
 				effectLight->fallstart = 300.f;
 				effectLight->rgb = Color3f(1.f, 1.f, 1.f);
@@ -419,7 +419,7 @@ void IgnitSpell::Update() {
 		EERIE_LIGHT * targetLight = &g_staticLights[entry.m_targetLight];
 		EERIE_LIGHT * light = lightHandleGet(entry.m_effectLight);
 		if(light) {
-			light->intensity = Random::getf(0.7f, 2.7f);
+			light->intensity = randomFlicker(0.7f, 2.7f);
 			light->pos = glm::mix(m_srcPos, targetLight->pos, a);
 		}
 	}

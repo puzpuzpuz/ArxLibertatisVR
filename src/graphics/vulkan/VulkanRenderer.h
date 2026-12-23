@@ -701,6 +701,8 @@ private:
 	void releaseRuntimeColorImageViews();
 	void clearRuntimeImageViews();
 	bool hasSceneStencilView() const { return m_sceneStencilViews[0] != VK_NULL_HANDLE; }
+	//! The scene alpha is 0 but where effects are left out (see setSceneEffectsExcluded), also in the background
+	bool usesSceneAlphaMask() const { return m_sceneMobileBloom || m_celShading; }
 	//! Create what the outlines of the cel shading need besides m_sceneDepth, \return false if there are no outlines
 	bool createOutlineDepth(const Vec2i & size, VkSampleCountFlagBits samples, uint32_t layers);
 	void releaseOutlineDepth();

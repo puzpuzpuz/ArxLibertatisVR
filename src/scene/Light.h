@@ -157,6 +157,9 @@ void RecalcLight(EERIE_LIGHT * el);
  */
 Color3f randomFlickerColor();
 
+//! Random intensity or size for lights that flicker in every frame, the average with cel shading like above
+float randomFlicker(float min, float max);
+
 void EERIE_LIGHT_GlobalInit();
 void PrecalcIOLighting(const Vec3f & pos, float radius);
 

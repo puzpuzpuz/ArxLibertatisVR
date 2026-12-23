@@ -218,6 +218,12 @@ bool usesDrawnHudPanels();
  */
 float getHudDetail();
 
+//! \return getHudDetail() for what is drawn at the cursor, 1 over the book and notes, which have their own scale
+float getCursorDetail();
+
+//! \return the scale of item icons at the cursor: like in the inventory, but not larger than configured over the book
+float getCursorIconScale();
+
 TextureStage::FilterMode getInterfaceTextureFilter();
 
 extern bool g_cursorOverBook;

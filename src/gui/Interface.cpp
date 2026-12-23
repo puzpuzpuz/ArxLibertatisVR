@@ -2149,6 +2149,14 @@ float getHudDetail() {
 	return std::max(1.f, std::floor(minSizeRatio() / scale));
 }
 
+float getCursorDetail() {
+	return ((player.Interface & INTER_PLAYERBOOK) || g_note.isOpen()) ? 1.f : getHudDetail();
+}
+
+float getCursorIconScale() {
+	return g_hudRoot.getScale() / getHudDetail() * getCursorDetail();
+}
+
 TextureStage::FilterMode getInterfaceTextureFilter() {
 	switch(config.interface.scaleFilter) {
 		case UIFilterNearest:  return TextureStage::FilterNearest;

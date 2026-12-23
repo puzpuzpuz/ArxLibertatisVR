@@ -150,13 +150,15 @@ void TextureContainer::updateCelShading() {
 	
 	size_t count = 0;
 	for(TextureContainer * texture = g_ptcTextureList; texture; texture = texture->m_pNext) {
-		if(!texture->m_pTexture || texture->m_pTexture->getFileName().empty()) {
+		if(!texture->m_pTexture || texture->m_loadedName.empty()) {
 			continue;
 		}
+		// Not always m_texName, see ARX_PLAYER_Restore_Skin()
+		const res::path name = texture->m_loadedName;
 		bool current = boost::starts_with(texture->m_pTexture->getFileName().string(), celShadingDirectory);
-		bool wanted = !findCelShadingTexture(texture->m_texName, texture->canUseCompressed()).empty();
+		bool wanted = !findCelShadingTexture(name, texture->canUseCompressed()).empty();
 		if(current != wanted) {
-			texture->LoadFile(texture->m_texName);
+			texture->LoadFile(name);
 			count++;
 		}
 	}
@@ -206,13 +208,19 @@ bool TextureContainer::LoadFile(const res::path & strPathname) {
 			if(keepSize) {
 				m_size = Vec2i(s32(original.getWidth()), s32(original.getHeight()));
 			}
+			m_loadedName = strPathname;
 			return true;
 		}
 		
 		LogWarning << "Using the original texture instead of " << celShadingPath;
 	}
 	
-	return loadTextureFile(strPathname, !(m_dwFlags & NoMipmap));
+	if(!loadTextureFile(strPathname, !(m_dwFlags & NoMipmap))) {
+		return false;
+	}
+	
+	m_loadedName = strPathname;
+	return true;
 }
 
 bool TextureContainer::loadTextureFile(const res::path & strPathname, bool mipmaps) {
@@ -327,7 +335,7 @@ bool TextureContainer::CreateHalo() {
 	
 	Image srcImage;
 	res::path srcPath = m_pTexture->getFileName();
-	if(boost::starts_with(srcPath.string(), celShadingDirectory) && !findImageFile(m_texName, srcPath)) {
+	if(boost::starts_with(srcPath.string(), celShadingDirectory) && !findImageFile(m_loadedName, srcPath)) {
 		return false;
 	}
 	if(srcPath.ext() == ".ktx") {

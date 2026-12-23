@@ -169,7 +169,7 @@ GradingConstants makeGradingConstants(size_t presetIndex, const Vec2i & size, bo
 }
 
 //! What psCelShading needs to get distances from the depth of a scene with this projection and height in pixels
-void setCelView(GradingConstants & constants, const glm::mat4x4 & projection, s32 height) {
+void setCelView(GradingConstants & constants, const glm::mat4x4 & projection, s32 height, bool sideBySide) {
 	if(projection[2][3] == 0.f || projection[3][2] == 0.f) {
 		// Nothing drawn yet: all pixels are infinitely far away
 		constants.celView[2] = 1.f;
@@ -179,6 +179,7 @@ void setCelView(GradingConstants & constants, const glm::mat4x4 & projection, s3
 	constants.celView[0] = (projection[2][2] / projection[2][3] + 1.f) * 0.5f;
 	constants.celView[1] = 2.f / projection[3][2];
 	constants.celView[2] = 2.f / (std::abs(projection[1][1]) * float(height));
+	constants.celView[3] = sideBySide ? 1.f : 0.f;
 }
 
 } // anonymous namespace
@@ -1693,7 +1694,7 @@ void VulkanRenderer::composeScene(ImageTarget & scene, ImageTarget * target, VkF
 	bool celShading = (m_celShading && hasOutlineDepth());
 	if(celShading) {
 		constants = makeGradingConstants(m_colorGrading, size, vignette);
-		setCelView(constants, m_outlineProjection, m_sceneSize.y);
+		setCelView(constants, m_outlineProjection, m_sceneSize.y, m_stereoViews.size() > 1 && scene.layers == 1);
 		layout = &m_celShadingLayout;
 		pipeline = getPostPipeline(m_celShadingShader, "psCelShading", m_celShadingLayout, format, false);
 		endRendering();
@@ -1856,7 +1857,7 @@ bool VulkanRenderer::composeSceneToDirectMultiview(ImageTarget & scene, VkImage 
 		gradingConstants = makeGradingConstants(m_colorGrading, m_stereoSize, false);
 	}
 	if(celShading) {
-		setCelView(gradingConstants, m_outlineProjection, m_sceneSize.y);
+		setCelView(gradingConstants, m_outlineProjection, m_sceneSize.y, false);
 		useOutlineDepth(m_outlineDepthViews[2]);
 	}
 
@@ -1927,7 +1928,7 @@ bool VulkanRenderer::composeSceneToDirectEyes(ImageTarget & scene, VkImage eye0,
 	bool celShading = (m_celShading && hasOutlineDepth());
 	if(celShading) {
 		constants = makeGradingConstants(m_colorGrading, eyeSize, false);
-		setCelView(constants, m_outlineProjection, m_sceneSize.y);
+		setCelView(constants, m_outlineProjection, m_sceneSize.y, scene.layers == 1);
 		layout = &m_celShadingLayout;
 		pipeline = getPostPipeline(m_celShadingShader, "psCelShading", m_celShadingLayout, m_colorFormat, false);
 	} else if(m_colorGrading != 0 && m_gradingShader) {

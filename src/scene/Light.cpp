@@ -135,6 +135,10 @@ Color3f randomFlickerColor() {
 	return GRenderer->usesCelShading() ? Color3f::gray(0.5f) : randomColor3f();
 }
 
+float randomFlicker(float min, float max) {
+	return GRenderer->usesCelShading() ? 0.5f * (min + max) : Random::getf(min, max);
+}
+
 void EERIE_LIGHT_GlobalInit() {
 	
 	for(EERIE_LIGHT & light : g_staticLights) {
