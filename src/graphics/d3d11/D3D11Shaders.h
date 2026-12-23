@@ -1864,7 +1864,9 @@ PSOutput psMain(PSInput input) {
 	#if defined(WORLD_SHADOWS) || defined(WORLD_ICE)
 	float3 flatNormal = normal;
 	#endif
+	#ifndef WORLD_ICE
 	bool relief = normalLength > 0.01 && stages[0].w != 0;
+	#endif
 
 	float viewDist2 = dot(input.view, input.view);
 	float invViewDist = rsqrt(max(viewDist2, 1e-8));
@@ -2004,9 +2006,12 @@ PSOutput psMain(PSInput input) {
 		half3_t luma = half3_t(0.299, 0.587, 0.114);
 		half_t lighting = clamp(dot(color.rgb, luma) / max(dot(texel0.rgb, luma), half_t(0.05)), half_t(0), half_t(2));
 		// A deeper layer of the ice seen through the surface
-		half3_t inner = half3_t(texture0.SampleGrad(sampler0, uv0 + innerOffset, dx0, dy0).rgb);
-		half3_t deep = inner * half3_t(0.35, 0.52, 0.7) * min(lighting, half_t(1));
-		color.rgb = lerp(color.rgb, deep, innerStrength * iceMask);
+		half_t innerBlend = innerStrength * iceMask;
+		[branch] if(innerBlend > half_t(0)) {
+			half3_t inner = half3_t(texture0.SampleGrad(sampler0, uv0 + innerOffset, dx0, dy0).rgb);
+			half3_t deep = inner * half3_t(0.35, 0.52, 0.7) * min(lighting, half_t(1));
+			color.rgb = lerp(color.rgb, deep, innerBlend);
+		}
 		// Cold tint
 		color.rgb *= lerp(half3_t(1, 1, 1), half3_t(0.75, 0.88, 1), half_t(0.6) * iceMask);
 		// Cold light at grazing angles, where ice reflects most

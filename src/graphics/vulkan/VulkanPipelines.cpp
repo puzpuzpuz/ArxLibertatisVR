@@ -166,6 +166,7 @@ enum ShaderVariant : unsigned {
 	ShaderWorldReliefShadow = 5,
 	ShaderWorldIce = 6
 };
+static_assert(ShaderWorldIce < 8, "ShaderVariant must fit in the 3 bits packed by PipelineState::key()");
 
 struct PipelineState {
 
@@ -1067,7 +1068,8 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	                  && !(m_pixelLighting && opaqueWorld));
 	bool useWorldRelief = (!useSimple && noSpecialEffects
 	                       && type == VertexWorld && alphaTest == TestNone);
-	bool useWorldIce = (!noSpecialEffects && noSpecialEffectsButIce && opaqueWorld && alphaTest == TestNone);
+	bool useWorldIce = (noSpecialEffectsButIce && psConstants.effect[2] > 0.f
+	                    && opaqueWorld && alphaTest == TestNone);
 	bool useModel = (!useSimple && noSpecialEffects && opaqueModel && alphaTest == TestNone);
 	if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
