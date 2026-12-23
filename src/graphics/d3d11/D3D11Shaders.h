@@ -1949,7 +1949,10 @@ PSOutput psMain(PSInput input) {
 
 	#ifdef WORLD_SHADOWS
 	[branch] if(normalLength > 0.01) {
-		color.rgb *= worldShadow(input.world, flatNormal, color.rgb);
+		// Also the highlights, like the pass of the Direct3D 11 renderer that darkens the lit image
+		half_t shadow = worldShadow(input.world, flatNormal, color.rgb);
+		color.rgb *= shadow;
+		specular *= shadow;
 	}
 	#endif
 

@@ -547,6 +547,7 @@ namespace {
 struct ShadowLightState {
 	const EERIE_LIGHT * light = nullptr; //!< Only compared, may be gone while the shadows fade out
 	Renderer::ShadowLight data;
+	float brightness = 0.f; //!< Average for dynamic lights, the color in data flickers
 	float fade = 0.f;
 	bool wanted = false;
 };
@@ -589,6 +590,7 @@ void UploadShadowLights() {
 		float score;
 		const EERIE_LIGHT * light;
 		Renderer::ShadowLight data;
+		float brightness;
 	};
 	static std::vector<Candidate> candidates;
 	candidates.clear();
@@ -643,6 +645,7 @@ void UploadShadowLights() {
 		if(!baked) {
 			brightness = averageBrightness(light, brightness);
 		}
+		candidate.brightness = brightness;
 		candidate.score = brightness * (1.f - distance / range) * (isCurrent(&light) ? ShadowLightKeepBonus : 1.f);
 	};
 
@@ -673,6 +676,7 @@ void UploadShadowLights() {
 			if(candidate.light == state.light) {
 				state.wanted = true;
 				state.data = candidate.data;
+				state.brightness = candidate.brightness;
 				break;
 			}
 		}
@@ -697,6 +701,7 @@ void UploadShadowLights() {
 			ShadowLightState & state = g_shadowLightStates.emplace_back();
 			state.light = candidate.light;
 			state.data = candidate.data;
+			state.brightness = candidate.brightness;
 			state.wanted = true;
 			state.fade = std::min(step, 1.f);
 		}
@@ -731,9 +736,9 @@ float getDynamicShadowStrength(const Vec3f & pos) {
 		float distance = fdist(light.position, pos);
 		float falloff = (light.fallEnd - distance) / std::max(light.fallEnd - light.fallStart, 1.f);
 		falloff = std::min(falloff, distance / ShadowLightCasterDistance - 1.f);
-		float brightness = (light.color.r * 0.299f + light.color.g * 0.587f + light.color.b * 0.114f) * light.intensity;
 		float fade = state.fade * state.fade * (3.f - 2.f * state.fade);
-		result = std::max(result, fade * glm::clamp(brightness * glm::clamp(falloff, 0.f, 1.f) * 4.f, 0.f, 1.f));
+		// Not the current color of the light: the blob shadows would flicker with it, darker when the light is brighter
+		result = std::max(result, fade * glm::clamp(state.brightness * glm::clamp(falloff, 0.f, 1.f) * 4.f, 0.f, 1.f));
 	}
 	return result;
 }
