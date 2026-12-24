@@ -1771,8 +1771,12 @@ void ArxGame::manageKeyMouse() {
 
 void ArxGame::manageEntityDescription() {
 	
-	if(BLOCK_PLAYER_CONTROLS || (player.Interface & INTER_COMBATMODE) || g_draggedEntity
-	   || !FlyingOverIO || FlyingOverIO->locname.empty()) {
+	bool combat = (player.Interface & INTER_COMBATMODE) != 0;
+	#if ARX_HAVE_OPENXR
+	combat = combat && !isVRPointerModeActive(); // The hand without the weapon points
+	#endif
+	
+	if(BLOCK_PLAYER_CONTROLS || combat || g_draggedEntity || !FlyingOverIO || FlyingOverIO->locname.empty()) {
 		return;
 	}
 	

@@ -38,19 +38,19 @@ string="Tutorial messages can be found in the log section of your quest book (pr
 string="Grab objects with the grip to move or throw them. To put an object you hold directly into your inventory, press the trigger of that hand."
 
 [system_tutorial_2_new]
-string="Point at any fixed object and press the right grip to activate it."
+string="Point at any fixed object and press the right grip to activate it. Hold 'X' to see what you point at."
 
 [system_tutorial_2bis]
 string="Press 'B' to open your quest book. Hold 'B' to open its spell pages."
 
 [system_tutorial_2tris]
-string="Press 'X' to open your inventory above your left wrist."
+string="Press 'X' to open your inventory above your left wrist. Hold 'X' to point at objects with a beam and press the right trigger to take or activate them."
 
 [system_tutorial_3bis]
 string="Equip the bone: open your inventory ('X'), point at the bone and tap the right trigger."
 
 [system_tutorial_3bis_new]
-string="To draw your weapon, reach over your shoulder and press the grip. Bring it back over your shoulder to put it away."
+string="To draw your weapon, reach over your shoulder and press the grip. Do the same to put it away."
 
 [system_tutorial_3bis_new2]
 string="Swing your weapon to strike: the faster and wider the swing, the harder you will strike."
@@ -59,7 +59,7 @@ string="Swing your weapon to strike: the faster and wider the swing, the harder 
 string="Point at any character and press the right grip to talk to them."
 
 [system_tutorial_4]
-string="Bring your weapon back over your shoulder to put it away.*Point at a dead body and press the right grip to open its inventory."
+string="Bring your weapon back over your shoulder and press the grip to put it away.*Point at a dead body and press the right grip to open its inventory."
 
 [system_tutorial_4_new]
 string="Grab items with the grip and press the trigger of that hand to put them into your inventory.*To use an object, tap it in your inventory with the right trigger."

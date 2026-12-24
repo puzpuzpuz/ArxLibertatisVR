@@ -1923,6 +1923,17 @@ public:
 		}
 
 		{
+			std::string_view label = getLocalised("system_menus_options_vr_pointer_mode",
+			                                      "Hold the inventory button to point");
+			auto cb = std::make_unique<CheckboxWidget>(checkboxSize(), hFontMenu, label);
+			cb->setChecked(config.vr.pointerMode);
+			cb->stateChanged = [](bool checked) noexcept {
+				config.vr.pointerMode = checked;
+			};
+			addCenter(std::move(cb));
+		}
+
+		{
 			std::string_view label = getLocalised("system_menus_options_vr_movement", "Move towards");
 			auto cb = std::make_unique<CycleTextWidget>(sliderSize(), hFontMenu, label);
 			cb->addEntry(getLocalised("system_menus_options_vr_movement_head", "Head"));
@@ -1967,6 +1978,17 @@ public:
 			sld->setValue(std::clamp(int(std::round(config.vr.throwStrength / 0.2f)), 1, 10));
 			sld->valueChanged = [](int value) noexcept {
 				config.vr.throwStrength = float(value) * 0.2f;
+			};
+			addCenter(std::move(sld));
+		}
+
+		{
+			// 0 to 10 cm
+			std::string_view label = getLocalised("system_menus_options_vr_sheathe_reach", "Easier weapon sheathing");
+			auto sld = std::make_unique<SliderWidget>(sliderSize(), hFontMenu, label);
+			sld->setValue(std::clamp(int(std::round(config.vr.sheatheReach)), 0, 10));
+			sld->valueChanged = [](int value) noexcept {
+				config.vr.sheatheReach = float(value);
 			};
 			addCenter(std::move(sld));
 		}

@@ -171,6 +171,7 @@ constexpr const bool
 	vrShieldBlock = true,
 	vrNpcContact = true,
 	vrImprovedRuneDrawing = false,
+	vrPointerMode = true,
 	vrFoveationDynamic = true;
 
 #ifdef ARX_DEBUG
@@ -211,6 +212,7 @@ constexpr const float
 	vrBodyOffset = 0.22f,
 	vrBodyRadius = 0.3f,
 	vrThrowStrength = 1.f,
+	vrSheatheReach = 5.f,
 	vrSpriteSizeLimit = Standalone ? 0.16f : 0.f;
 
 constexpr const ActionKey actions[NUM_ACTION_KEY] = {
@@ -393,6 +395,8 @@ constexpr const std::string_view
 	vrFullMouse = "full_mouse",
 	vrBodyRadius = "body_radius",
 	vrThrowStrength = "throw_strength",
+	vrPointerMode = "pointer_mode",
+	vrSheatheReach = "sheathe_reach",
 	vrShowHud = "show_hud",
 	vrDebugRay = "debug_ray",
 	vrShowPerf = "show_perf",
@@ -720,6 +724,8 @@ bool Config::save() {
 	writer.writeKey(Key::vrFullMouse, vr.fullMouse);
 	writer.writeKey(Key::vrBodyRadius, vr.bodyRadius);
 	writer.writeKey(Key::vrThrowStrength, vr.throwStrength);
+	writer.writeKey(Key::vrPointerMode, vr.pointerMode);
+	writer.writeKey(Key::vrSheatheReach, vr.sheatheReach);
 	writer.writeKey(Key::vrShowHud, vr.showHud);
 	writer.writeKey(Key::vrDebugRay, vr.debugRay);
 	writer.writeKey(Key::vrShowPerf, vr.showPerf);
@@ -939,6 +945,8 @@ bool Config::init(const fs::path & file) {
 	vr.fullMouse = !Standalone && reader.getKey(Section::VR, Key::vrFullMouse, Default::vrFullMouse);
 	vr.bodyRadius = glm::clamp(reader.getKey(Section::VR, Key::vrBodyRadius, Default::vrBodyRadius), 0.15f, 0.52f);
 	vr.throwStrength = glm::clamp(reader.getKey(Section::VR, Key::vrThrowStrength, Default::vrThrowStrength), 0.f, 5.f);
+	vr.pointerMode = reader.getKey(Section::VR, Key::vrPointerMode, Default::vrPointerMode);
+	vr.sheatheReach = glm::clamp(reader.getKey(Section::VR, Key::vrSheatheReach, Default::vrSheatheReach), 0.f, 10.f);
 	vr.showHud = reader.getKey(Section::VR, Key::vrShowHud, Default::vrShowHud);
 	vr.debugRay = reader.getKey(Section::VR, Key::vrDebugRay, Default::vrDebugRay);
 	vr.showPerf = reader.getKey(Section::VR, Key::vrShowPerf, Default::vrShowPerf);

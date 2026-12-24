@@ -1051,6 +1051,9 @@ bool canGrabDirectly(VRHand handId) {
 
 //! \return true if a hand may also point at objects to grab them: the main hand points at panels instead
 bool canPointToGrab(VRHand handId) {
+	if(isVRPointerModeActive()) {
+		return isVRPointerMode(handId); // Only the hand with the beam, the other one touches
+	}
 	// At the sheath the grip draws the weapon (see VRControls)
 	return !isVRHandAtSheath(handId) && (handId == grabOffHand() || !g_vr->isPointingAtUI());
 }
@@ -1120,9 +1123,15 @@ void updateDirectGrab(VRHand handId) {
 	}
 	
 	// Touch objects with the hand, or point at them, with a short vibration on a new one
-	Entity * target = findTouchedEntity(hand);
+	const bool pointerMode = isVRPointerMode(handId); // Only what its beam shows, it vibrates itself
+	Entity * target = pointerMode ? nullptr : findTouchedEntity(hand);
 	bool touching = (target != nullptr);
-	if(!target && canPointToGrab(handId)) {
+	if(pointerMode) {
+		target = getVRPointerModeTarget();
+		if(target && !canGrab(*target)) {
+			target = nullptr;
+		}
+	} else if(!target && canPointToGrab(handId)) {
 		target = getVRPointedEntity(input.aim, handId == grabOffHand());
 		if(target && !canGrab(*target)) {
 			target = nullptr;
@@ -1132,7 +1141,7 @@ void updateDirectGrab(VRHand handId) {
 	}
 	EntityHandle targetHandle = target ? target->index() : EntityHandle();
 	// Not for an object in the other hand: the hand collides with it, which vibrates (see getVRHeldEntityPush)
-	if(target && targetHandle != hand.target && !isHeldByOneHand(*target)) {
+	if(target && targetHandle != hand.target && !pointerMode && !isHeldByOneHand(*target)) {
 		g_vr->getInput().vibrate(handId, touching ? 0.3f : 0.15f, 0.02f);
 	}
 	hand.target = targetHandle;
@@ -1151,6 +1160,15 @@ void updateDirectGrab(VRHand handId) {
 			storeStack(handId, *item);
 			return;
 		}
+	}
+
+	// The trigger takes the item the beam of the pointer mode is on
+	if(pointerMode && target && input.wasPressed(VRButtonTrigger)) {
+		hand.pressed = hand.target = EntityHandle();
+		if(!storeEntity(handId, *target, false)) {
+			g_vr->getInput().vibrate(handId, 0.1f, 0.03f); // No space, or too large to carry
+		}
+		return;
 	}
 
 	/*
@@ -1307,6 +1325,10 @@ bool isVRHeldEntity(const Entity & entity) {
 		}
 	}
 	return false;
+}
+
+bool canVRGrab(const Entity & entity) {
+	return canGrab(entity);
 }
 
 bool isVRGrabTarget(const Entity & entity) {

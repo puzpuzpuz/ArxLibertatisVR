@@ -108,6 +108,34 @@ void drawVRPointerBeam();
 //! \return the interactive object a controller points at (with aim assist), or nullptr; optionally shows the debug ray
 class Entity * getVRPointedEntity(const struct VRPose & aim, bool debugRay);
 
+/*!
+ * The pointer mode: while the inventory button (X) is held, a beam from the main hand (the off hand while the main hand
+ * holds a weapon or an object) shows exactly what it points at. The trigger takes an item or activates anything else
+ * (doors, levers, containers, talking), the grip does the same and grabs items when held, as without the mode. A short
+ * press still opens the inventory.
+ *
+ * Without the mode the hands point with an invisible ray and a wide aim assist, which is hard to use when several
+ * objects are close to each other (user).
+ *
+ * Called once per VR frame from VRSystem::updatePointer.
+ *
+ * \param inGame The game world is shown
+ * \param onUI   The main hand points at an interface panel
+ */
+void updateVRPointerMode(bool inGame, bool onUI);
+
+//! \return true while the beam of the pointer mode is shown
+[[nodiscard]] bool isVRPointerModeActive();
+
+//! \return true while the beam of the pointer mode is shown at this hand
+[[nodiscard]] bool isVRPointerMode(VRHand hand);
+
+//! \return the hand the pointer mode uses, only valid while it is active
+[[nodiscard]] VRHand getVRPointerModeHand();
+
+//! \return the object selected with the pointer mode, nullptr if there is none or the mode is not active
+[[nodiscard]] class Entity * getVRPointerModeTarget();
+
 //! The spell drawn is stored instead of cast (the grip held in the magic mode): \ref g_precastSpellHook
 bool isVRPrecastRequested();
 
