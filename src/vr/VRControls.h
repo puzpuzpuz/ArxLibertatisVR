@@ -83,6 +83,9 @@ void applyVRRoomScale();
 //! The hand that drew the weapon, which holds it while it is drawn (the main hand by default)
 [[nodiscard]] VRHand getVRWeaponHand();
 
+//! \return true if the grip of a hand holds the drawn weapon (without the auto-hold setting): it does nothing else then
+[[nodiscard]] bool isVRWeaponHeldWithGrip(VRHand hand);
+
 //! \return true while a hand makes a fist, grip and trigger held together: it punches (see VRCombat)
 [[nodiscard]] bool isVRFist(VRHand hand);
 

@@ -3437,7 +3437,7 @@ void VRSystem::updatePointer() {
 	m_offHandUseTarget = EntityHandle();
 	if(inGame && !onUI && !m_bookOpen && !isVRPointerModeActive() && !off.isPressed(VRButtonTrigger) && off.aim.valid
 	   && !isVROffHandGrabbing() && !isVRHandAtSheath(offHand) && !isVRHandAtBeltTorch(offHand)
-	   && !isVRHandOnWeaponHandle(offHand)) {
+	   && !isVRHandOnWeaponHandle(offHand) && !isVRWeaponHeldWithGrip(offHand)) {
 		// Highlighted like the objects the hands would grab (see isVRUseTarget)
 		if(Entity * target = getGripTarget(offHand, nullptr)) {
 			m_offHandUseTarget = target->index();
@@ -3446,7 +3446,8 @@ void VRSystem::updatePointer() {
 			}
 		}
 	}
-	bool rightClick = (off.isPressed(VRButtonGrip) && onUI && !m_bookOpen) || (gripPressed && gripRightClick);
+	bool rightClick = (off.isPressed(VRButtonGrip) && onUI && !m_bookOpen && !isVRWeaponHeldWithGrip(offHand))
+	                  || (gripPressed && gripRightClick);
 	GInput->setVirtualMouseButton(Mouse::Button_1, rightClick);
 	bool rightClickStarted = (off.wasPressed(VRButtonGrip) && !m_bookOpen)
 	                         || (gripRightClick && gripPressed && hand.wasPressed(VRButtonGrip));

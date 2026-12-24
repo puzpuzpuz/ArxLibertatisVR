@@ -170,6 +170,10 @@ the inventory, when you let go of it. Options → VR settings → Hold the inven
 shoulder for a moment with the blade pointing back. Swing to strike: faster, wider swings hit harder. A shield held up
 towards an attacker blocks part of the hit (the Defense skill helps; VR settings → Physical shield block).
 
+If you turn off VR settings → Weapon auto-hold, the weapon (or bow) is only in your hand while you keep the grip pressed.
+Letting go puts it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with
+that hand, let go first.
+
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
 trigger to take the string, pull back and let go.
 
@@ -185,8 +189,8 @@ keyboard next to the menu.
 ## VR settings
 
 Options → VR settings: turning, snap angle or smooth speed, comfort vignette, physical shield block, improved rune
-drawing, pointing with the inventory button, movement direction, main hand, height, throw strength, and the desktop
-view (full screen, window or off; applied after a restart).
+drawing, weapon auto-hold, pointing with the inventory button, movement direction, main hand, height, throw strength,
+and the desktop view (full screen, window or off; applied after a restart).
 
 More settings are in the `[vr]` section of `cfg.ini`. The OpenXR runtime is chosen with `runtime=`:
 

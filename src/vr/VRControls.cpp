@@ -105,6 +105,7 @@ bool g_sheatheGripArmed = false; // The same for the grip at the sheath, a large
 bool g_sheatheReached = false; // The grip would put the drawn weapon away now
 int g_inventoryTapFrames = 0; // Frames left of the inventory action from a short press of X
 VRHand g_weaponHand = VRHandRight; // The hand that drew the weapon (set before the first use)
+float g_weaponGripReleasedTime = 0.f; // s since the hand that drew the weapon let go of the grip, 0 while it is held
 
 //! The laser pointer beam, in world space - shown when pointing at a 2D interface, the world ray only for debugging
 struct PointerBeam {
@@ -669,6 +670,54 @@ void updateVignette(const VRHandState & main) {
 
 }
 
+/*!
+ * \return true if the drawn weapon must not stay in the hand: without the auto-hold setting it is only there while the
+ *         grip is held (user request). Not at the first frame without the grip, it can slip a little in a swing.
+ */
+bool isWeaponLetGo() {
+	const float ReleaseTime = 0.1f; // s
+	return !config.vr.weaponAutoHold && isVRMotionControlled() && g_weaponGripReleasedTime >= ReleaseTime;
+}
+
+//! Put a weapon kept in the hand outside of the combat mode on the back, and stay out of that mode after the spell
+void putKeptWeaponAway() {
+	if(g_weaponKeptForMagic) {
+		WILLRETURNTOCOMBATMODE = false;
+	}
+	g_combatSuspended = false;
+	g_weaponKeptForMagic = false;
+	ARX_EQUIPMENT_AttachPlayerWeaponToBack();
+	/*
+	 * Like leaving the combat mode in VR (see ARX_INTERFACE_setCombatMode): the weapon wait animation is still
+	 * playing on the arms layer, and the game draws a weapon only with that layer free, so every later draw
+	 * vibrated but left the weapon on the back (user)
+	 */
+	Entity * io = entities.player();
+	AcquireLastAnim(io);
+	io->animlayer[1].cur_anim = nullptr;
+	g_vr->getInput().vibrate(g_weaponHand, 0.6f, 0.08f);
+}
+
+//! Without the auto-hold setting: put the weapon away wherever the hand is once it lets go of the grip
+void updateWeaponGrip(bool weaponDrawn) {
+
+	if(!isWeaponLetGo() || ARXmenu.mode() != Mode_InGame || BLOCK_PLAYER_CONTROLS || !entities.player()
+	   || ARX_EQUIPMENT_GetPlayerWeaponType() == WEAPON_BARE) {
+		return;
+	}
+
+	if(!weaponDrawn) {
+		WILLRETURNTOCOMBATMODE = false; // Put away for a spell: do not draw it again after the spell
+	} else if(player.Interface & INTER_COMBATMODE) {
+		// Not with the weapon key like at the sheath: the game misses it shortly after the draw (a quick press of the grip)
+		ARX_INTERFACE_setCombatMode(COMBAT_MODE_OFF);
+		g_vr->getInput().vibrate(g_weaponHand, 0.6f, 0.08f);
+	} else {
+		putKeptWeaponAway();
+	}
+
+}
+
 } // anonymous namespace
 
 bool leaveVRCombatModeForMagic() {
@@ -741,7 +790,7 @@ void updateVRWeaponState() {
 	 * the game runs again: pressing the key was lost during level changes
 	 */
 	if(g_drawWeaponRequested) {
-		if((player.Interface & INTER_COMBATMODE) || !hasWeapon) {
+		if((player.Interface & INTER_COMBATMODE) || !hasWeapon || isWeaponLetGo()) {
 			g_drawWeaponRequested = false;
 		} else {
 			ARX_INTERFACE_setCombatMode(COMBAT_MODE_DRAW_WEAPON);
@@ -875,21 +924,26 @@ void updateVRControls() {
 	/*
 	 * Grabbing the weapon at the sheath (on the back, over the shoulder of the hand) with either hand draws it into that
 	 * hand: hold the action, a key release only counts after two frames. A drawn weapon is sheathed by just bringing it
-	 * back over the shoulder, once it has left the sheath, or like it is drawn: with the grip at the sheath.
+	 * back over the shoulder, once it has left the sheath, or like it is drawn: with the grip at the sheath. Without the
+	 * auto-hold setting only by letting go of the grip, anywhere.
 	 */
 	bool toggleWeapon = false;
 	// Kept in the hand while an inventory is open or casting (see suspendVRCombatMode, leaveVRCombatModeForMagic):
 	// sheathed like a drawn weapon
 	bool weaponDrawn = (player.Interface & INTER_COMBATMODE) || g_combatSuspended || g_weaponKeptForMagic;
+	bool weaponGripHeld = input.getHand(g_weaponHand).isPressed(VRButtonGrip);
+	g_weaponGripReleasedTime = weaponGripHeld ? 0.f : g_weaponGripReleasedTime + g_vr->getFrameDuration();
 	if(g_vr->isBookInHand()) {
 		// Both hands are for the book (the weapon was put away when it opened, see stowVRHeldItems)
 	} else if(!weaponDrawn) {
+		updateWeaponGrip(weaponDrawn);
 		g_sheatheArmed = false;
 		g_sheatheGripArmed = false;
 		g_sheatheReached = false;
 		for(VRHand hand : { dominantHand(), offHand() }) {
 			if(input.getHand(hand).wasPressed(VRButtonGrip) && getSheathDistance(hand) < SheathRadius) {
 				g_weaponHand = hand;
+				g_weaponGripReleasedTime = 0.f;
 				toggleWeapon = true;
 				/*
 				 * The game draws only with the arms layer free (see ARX_INTERFACE_setCombatMode): an animation left there
@@ -906,6 +960,11 @@ void updateVRControls() {
 				break;
 			}
 		}
+	} else if(!config.vr.weaponAutoHold && isVRMotionControlled()) {
+		g_sheatheArmed = false;
+		g_sheatheGripArmed = false;
+		g_sheatheReached = false;
+		updateWeaponGrip(weaponDrawn);
 	} else {
 		float zoneDistance;
 		float nearTime;
@@ -945,22 +1004,7 @@ void updateVRControls() {
 			g_sheatheArmed = false;
 			g_sheatheGripArmed = false;
 			if(g_combatSuspended || g_weaponKeptForMagic) {
-				// Out of the combat mode already: only put the weapon on the back, and stay out of it after the spell
-				if(g_weaponKeptForMagic) {
-					WILLRETURNTOCOMBATMODE = false;
-				}
-				g_combatSuspended = false;
-				g_weaponKeptForMagic = false;
-				ARX_EQUIPMENT_AttachPlayerWeaponToBack();
-				/*
-				 * Like leaving the combat mode in VR (see ARX_INTERFACE_setCombatMode): the weapon wait animation is still
-				 * playing on the arms layer, and the game draws a weapon only with that layer free, so every later draw
-				 * vibrated but left the weapon on the back (user)
-				 */
-				Entity * io = entities.player();
-				AcquireLastAnim(io);
-				io->animlayer[1].cur_anim = nullptr;
-				g_vr->getInput().vibrate(g_weaponHand, 0.6f, 0.08f);
+				putKeptWeaponAway(); // Out of the combat mode already
 			} else {
 				toggleWeapon = true;
 			}
@@ -1543,6 +1587,10 @@ Entity * findPointerModeTarget(const Vec3f & start, const Vec3f & direction, con
 }
 
 } // anonymous namespace
+
+bool isVRWeaponHeldWithGrip(VRHand hand) {
+	return !config.vr.weaponAutoHold && isVRMotionControlled() && isHoldingWeapon(hand);
+}
 
 void updateVRPointerMode(bool inGame, bool onUI) {
 	
