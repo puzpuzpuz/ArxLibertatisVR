@@ -3148,8 +3148,11 @@ void VRSystem::updatePointer() {
 	 * The trigger is otherwise used for magic (see VRControls). A trigger click started on a panel stays a click
 	 * until the trigger is released, e.g. to drag an item out of the inventory.
 	 */
+	if(selecting) {
+		m_magicDrawing = m_magicStroke = false;
+	}
 	if(selecting && hand.wasPressed(VRButtonTrigger)) {
-		m_clickByTrigger = m_clickUseOnTap = m_triggerOnItem = m_magicDrawing = m_magicStroke = false;
+		m_clickByTrigger = m_clickUseOnTap = m_triggerOnItem = false;
 	} else if(hand.wasPressed(VRButtonTrigger)) {
 		/*
 		 * While the game waits for the target of a spell, the trigger on a valid target clicks (the game casts the

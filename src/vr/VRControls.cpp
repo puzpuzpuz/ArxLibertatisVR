@@ -100,9 +100,22 @@ float g_bookHoldTime = -1.f; // s the B button is held, negative after a long pr
 float g_offStickHoldTime = 0.f; // s the off stick is clicked, negative after a long press recentered
 int g_bookTapFrames = 0; // Frames left of the book action from a short press of B
 float g_menuScroll = 0.f; // Mouse wheel steps of the thumbsticks in the menus not sent yet (see updateMenuScroll)
-bool g_sheatheArmed = false; // The drawn weapon left the sheath: bringing it back sheathes it
-bool g_sheatheGripArmed = false; // The same for the grip at the sheath, a larger place (see getSheathDistance)
-bool g_sheatheReached = false; // The grip would put the drawn weapon away now
+struct SheatheState {
+	bool armed = false; //!< The drawn weapon left the sheath: bringing it back sheathes it
+	bool gripArmed = false; //!< The same for the grip at the sheath, a larger place (see getSheathDistance)
+	bool reached = false; //!< The grip would put the drawn weapon away now
+	float nearTime = 0.f; //!< s near the sheath place
+	float reachTime = 0.f; //!< s within the extra reach around the sheath place
+	float gripRestTime = 0.f; //!< s resting inside the grip sheath place
+	float speed = 0.f; //!< Smoothed controller speed relative to the headset (cm/s)
+	Vec3f previousOffset = Vec3f(0.f);
+	bool hasOffset = false;
+
+	void reset() {
+		*this = SheatheState();
+	}
+};
+SheatheState g_sheathe;
 int g_inventoryTapFrames = 0; // Frames left of the inventory action from a short press of X
 VRHand g_weaponHand = VRHandRight; // The hand that drew the weapon (set before the first use)
 float g_weaponGripReleasedTime = 0.f; // s since the hand that drew the weapon let go of the grip, 0 while it is held
@@ -131,7 +144,7 @@ struct PointerMode {
 	//! The trigger of the off hand was pressed while the beam was shown, at either hand: it does not press the use action
 	//! until it is released, which would use the item the beam is on (e.g. eat it)
 	bool offTriggerUsed = false;
-	bool gripUsed = false; //!< The grip selected something: it does nothing else until it is released
+	bool gripUsed[VRHandCount] = { }; //!< A grip selected something: it does nothing else until it is released
 };
 PointerMode g_pointerMode;
 
@@ -258,10 +271,10 @@ float getSheathDistance(VRHand hand) {
  * must stay longer as swings end there too. The grip puts the weapon away at once and in a larger place, see
  * updateVRControls.
  *
+ * \param atGripSheath True while the controller is in the grip sheath place (see getSheathDistance)
  * \param zoneDistance Set to how far the controller is from the place (cm), large if it cannot sheathe
- * \param restTime     Set to how long (s) the controller has been slow near the place, 0 if it cannot sheathe
  */
-bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
+bool isAtSheathToSheathe(VRHand hand, bool atGripSheath, float & zoneDistance) {
 
 	// The place: real cm from the middle of the eyes (see getControllerFromHeadset)
 	const float SideMin = -12.f;        // Past the middle of the head to the other side...
@@ -277,14 +290,9 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	const float Reach = 5.f;            // cm around the place it sheathes too...
 	const float ReachTime = 0.6f;       // ...after this long (s) there: seated, the hand in front is near all the time
 	const float RestSpeed = 60.f;       // cm/s: slower the hand rests, a backswing only turns around here
-	static float s_nearTime = 0.f;
-	static float s_reachTime = 0.f;
-	static float s_restTime = 0.f;
-	static float s_speed = 0.f;
-	static Vec3f s_previousOffset(0.f);
+	const float SpeedSmoothRate = 60.f; // 1/s: a little smoothing against tracking jitter
 
 	zoneDistance = 1e6f;
-	restTime = 0.f;
 	const float dt = g_vr->getFrameDuration();
 
 	// Must also be able to reach the sheath (a weapon, controls not blocked, nothing held), and not held with both hands
@@ -295,14 +303,20 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	VRHand second = (hand == VRHandLeft) ? VRHandRight : VRHandLeft;
 	if(!getSheathOffset(hand, sheath) || getVRWeaponHandleOffset(second, handle)
 	   || !getControllerFromHeadset(hand, offset)) {
-		s_nearTime = s_reachTime = s_restTime = 0.f;
+		g_sheathe.nearTime = g_sheathe.reachTime = g_sheathe.gripRestTime = 0.f;
+		g_sheathe.hasOffset = false;
 		return false;
 	}
 	if(dt > 0.f) {
-		// A little smoothing against tracking jitter
-		s_speed += (glm::distance(offset, s_previousOffset) / dt - s_speed) * 0.5f;
+		if(g_sheathe.hasOffset) {
+			float alpha = 1.f - std::exp(-dt * SpeedSmoothRate);
+			g_sheathe.speed += (glm::distance(offset, g_sheathe.previousOffset) / dt - g_sheathe.speed) * alpha;
+		} else {
+			g_sheathe.speed = 0.f;
+		}
 	}
-	s_previousOffset = offset;
+	g_sheathe.previousOffset = offset;
+	g_sheathe.hasOffset = true;
 
 	auto outside = [](float value, float min, float max) {
 		return (value < min) ? min - value : ((value > max) ? value - max : 0.f);
@@ -310,10 +324,9 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	float distance = glm::length(Vec3f(outside(offset.x, SideMin, SideMax), outside(offset.y, ForwardMin, ForwardMax),
 	                                   outside(offset.z, UpMin, UpMax)));
 	zoneDistance = distance;
-	s_nearTime = (distance < NearDistance) ? s_nearTime + dt : 0.f;
-	s_reachTime = (distance <= Reach) ? s_reachTime + dt : 0.f;
-	s_restTime = (distance < NearDistance && s_speed < RestSpeed) ? s_restTime + dt : 0.f;
-	restTime = s_restTime;
+	g_sheathe.nearTime = (distance < NearDistance) ? g_sheathe.nearTime + dt : 0.f;
+	g_sheathe.reachTime = (distance <= Reach) ? g_sheathe.reachTime + dt : 0.f;
+	g_sheathe.gripRestTime = (atGripSheath && g_sheathe.speed < RestSpeed) ? g_sheathe.gripRestTime + dt : 0.f;
 
 	// The weapon points through the fist along the controller (see alignHeldItem)
 	const VRPose & grip = g_vr->getInput().getHand(hand).grip;
@@ -324,7 +337,7 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	float bladeForward = glm::dot(blade, angleToVectorXZ(player.angle.getYaw()));
 	float bladeUp = -blade.y;
 
-	bool longEnough = (distance <= 0.f && s_nearTime >= NearTime) || s_reachTime >= ReachTime;
+	bool longEnough = (distance <= 0.f && g_sheathe.nearTime >= NearTime) || g_sheathe.reachTime >= ReachTime;
 	return longEnough && bladeForward <= MaxBladeForward && bladeUp <= MaxBladeUp;
 }
 
@@ -846,10 +859,12 @@ void resetVRLevelState() {
 	g_wheelOpen = false;
 	g_wheelSelected = -1;
 	g_stowWeapon = false;
-	g_sheatheArmed = false;
-	g_sheatheGripArmed = false;
+	g_sheathe.reset();
+	g_inventoryTapFrames = 0;
 	g_pointerMode.active = false;
 	g_pointerMode.target = EntityHandle();
+	g_pointerMode.offTriggerUsed = false;
+	std::fill(std::begin(g_pointerMode.gripUsed), std::end(g_pointerMode.gripUsed), false);
 	g_sneaking = false;
 	g_combatSuspended = false; // The combat mode is restored by the load instead (see requestVRWeaponDraw)
 
@@ -951,12 +966,11 @@ void updateVRControls() {
 	g_weaponGripReleasedTime = weaponGripHeld ? 0.f : g_weaponGripReleasedTime + g_vr->getFrameDuration();
 	if(g_vr->isBookInHand()) {
 		// Both hands are for the book: the weapon is put away when it opens (see stowVRHeldItems), or by letting go of it
+		g_sheathe.reset();
 		updateWeaponGrip(weaponDrawn);
 	} else if(!weaponDrawn) {
 		updateWeaponGrip(weaponDrawn);
-		g_sheatheArmed = false;
-		g_sheatheGripArmed = false;
-		g_sheatheReached = false;
+		g_sheathe.reset();
 		for(VRHand hand : { dominantHand(), offHand() }) {
 			if(input.getHand(hand).wasPressed(VRButtonGrip) && getSheathDistance(hand) < SheathRadius) {
 				g_weaponHand = hand;
@@ -978,14 +992,12 @@ void updateVRControls() {
 			}
 		}
 	} else if(!config.vr.weaponAutoHold && isVRMotionControlled()) {
-		g_sheatheArmed = false;
-		g_sheatheGripArmed = false;
-		g_sheatheReached = false;
+		g_sheathe.reset();
 		updateWeaponGrip(weaponDrawn);
 	} else {
+		float gripDistance = getSheathDistance(g_weaponHand) - SheathRadius; // cm, negative at the sheath
 		float zoneDistance;
-		float restTime;
-		bool sheathe = isAtSheathToSheathe(g_weaponHand, zoneDistance, restTime) && g_sheatheArmed;
+		bool sheathe = isAtSheathToSheathe(g_weaponHand, gripDistance < 0.f, zoneDistance) && g_sheathe.armed;
 		/*
 		 * Armed once the hand really went away from the neck after drawing: armed 40 cm from the sheath, the hand
 		 * coming back after the draw (logged: 25 cm in front, up to 30 cm from the zone) put the weapon away again (user).
@@ -995,7 +1007,7 @@ void updateVRControls() {
 		 */
 		const float ArmDistance = 10.f; // cm from the place (see isAtSheathToSheathe)
 		if(zoneDistance > ArmDistance) {
-			g_sheatheArmed = true;
+			g_sheathe.armed = true;
 		}
 		/*
 		 * The grip where it draws the weapon puts it away again, wherever the blade points: pressed there, or let go there
@@ -1005,21 +1017,19 @@ void updateVRControls() {
 		 */
 		const float GripRestTime = 0.15f; // s
 		const VRHandState & weaponHand = input.getHand(g_weaponHand);
-		float gripDistance = getSheathDistance(g_weaponHand) - SheathRadius; // cm, negative at the sheath
 		if(gripDistance > 10.f && gripDistance < 1000.f) {
-			g_sheatheGripArmed = true;
+			g_sheathe.gripArmed = true;
 		}
-		bool reached = g_sheatheGripArmed && gripDistance < 0.f && restTime >= GripRestTime;
-		if(reached && !g_sheatheReached) {
+		bool reached = g_sheathe.gripArmed && gripDistance < 0.f && g_sheathe.gripRestTime >= GripRestTime;
+		if(reached && !g_sheathe.reached) {
 			g_vr->getInput().vibrate(g_weaponHand, 0.2f, 0.03f);
 		}
-		g_sheatheReached = reached;
+		g_sheathe.reached = reached;
 		if(reached && (weaponHand.wasPressed(VRButtonGrip) || weaponHand.wasReleased(VRButtonGrip))) {
 			sheathe = true;
 		}
 		if(sheathe) {
-			g_sheatheArmed = false;
-			g_sheatheGripArmed = false;
+			g_sheathe.reset();
 			if(g_combatSuspended || g_weaponKeptForMagic) {
 				putKeptWeaponAway(); // Out of the combat mode already
 			} else {
@@ -1536,7 +1546,8 @@ bool canUsePointerMode() {
  */
 bool isSelectable(const Entity & entity, const Vec3f & point) {
 	
-	if(&entity == entities.player() || !(entity.gameFlags & GFLAG_INTERACTIVITY)) {
+	if(&entity == entities.player() || entity.show != SHOW_FLAG_IN_SCENE
+	   || !(entity.gameFlags & GFLAG_INTERACTIVITY)) {
 		return false;
 	}
 	if(entity.ioflags & IO_ITEM) {
@@ -1655,8 +1666,10 @@ void updateVRPointerMode(bool inGame, bool onUI) {
 	if(!input.getHand(offHand()).isPressed(VRButtonTrigger)) {
 		mode.offTriggerUsed = false;
 	}
-	if(!input.getHand(mode.hand).isPressed(VRButtonGrip)) {
-		mode.gripUsed = false;
+	for(VRHand hand : { VRHandLeft, VRHandRight }) {
+		if(!input.getHand(hand).isPressed(VRButtonGrip)) {
+			mode.gripUsed[hand] = false;
+		}
 	}
 	if(!wasHeld) {
 		// The main hand, or the other one if it is busy. The same hand until the button is released.
@@ -1689,14 +1702,14 @@ void updateVRPointerMode(bool inGame, bool onUI) {
 	}
 	mode.active = true;
 	mode.button.show();
-	if(input.getHand(offHand()).wasPressed(VRButtonTrigger)) {
+	if(input.getHand(offHand()).isPressed(VRButtonTrigger)) {
 		mode.offTriggerUsed = true;
 	}
 	if(input.getHand(mode.hand).wasPressed(VRButtonTrigger)) {
 		mode.button.use();
 	}
 	if(input.getHand(mode.hand).wasPressed(VRButtonGrip)) {
-		mode.gripUsed = true;
+		mode.gripUsed[mode.hand] = true;
 		mode.button.use();
 	}
 	
@@ -1724,7 +1737,7 @@ bool isVRPointerMode(VRHand hand) {
 }
 
 bool isVRPointerModeGripUsed(VRHand hand) {
-	return g_pointerMode.gripUsed && g_pointerMode.hand == hand;
+	return hand < VRHandCount && g_pointerMode.gripUsed[hand];
 }
 
 bool isVRPointerModeSelecting() {
