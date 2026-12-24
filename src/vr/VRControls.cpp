@@ -250,9 +250,9 @@ float getSheathDistance(VRHand hand) {
  * comes from. Swings come from far, putting the weapon away stays near the place for a while before. The strikes
  * almost never go behind the back. Called once per frame while the weapon is drawn.
  *
- * The hand had to go very high or far back to reach the place (user): config.vr.sheatheReach makes it larger, where
- * the hand must stay a little longer as swings end there too. The grip puts the weapon away at once and in a larger
- * place, see updateVRControls.
+ * The hand had to go very high or far back to reach the place (user): it also works a little around it, where the hand
+ * must stay longer as swings end there too. The grip puts the weapon away at once and in a larger place, see
+ * updateVRControls.
  *
  * \param zoneDistance Set to how far the controller is from the place (cm), large if it cannot sheathe
  * \param nearTime     Set to how long (s) the controller has been near the place, 0 if it cannot sheathe
@@ -270,7 +270,8 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & nearTime) {
 	const float MaxBladeUp = 0.8f;      // Cosine with up: not mostly upwards
 	const float NearDistance = 20.f;    // cm from the place...
 	const float NearTime = 0.45f;       // ...for this long (s) before it sheathes...
-	const float ReachNearTime = 0.6f;   // ...or this long around the place (config.vr.sheatheReach)
+	const float Reach = 5.f;            // cm around the place it sheathes too...
+	const float ReachNearTime = 0.6f;   // ...after this long (s) near it
 	static float s_nearTime = 0.f;
 
 	zoneDistance = 1e6f;
@@ -308,7 +309,7 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & nearTime) {
 	float bladeUp = -blade.y;
 
 	bool longEnough = nearTime >= ((distance <= 0.f) ? NearTime : ReachNearTime);
-	return distance <= config.vr.sheatheReach && longEnough && bladeForward <= MaxBladeForward && bladeUp <= MaxBladeUp;
+	return distance <= Reach && longEnough && bladeForward <= MaxBladeForward && bladeUp <= MaxBladeUp;
 }
 
 //! Yaw of an OpenXR orientation in degrees, positive turns left like the Arx convention
@@ -916,7 +917,7 @@ void updateVRControls() {
 		 * held in front stayed within 19 cm of it, 30 cm never armed it (logged, user). Coming back after the draw also
 		 * needs time near the place and the blade pointing back (see isAtSheathToSheathe).
 		 */
-		const float ArmDistance = std::max(10.f, config.vr.sheatheReach + 5.f); // cm from the place
+		const float ArmDistance = 10.f; // cm from the place (see isAtSheathToSheathe)
 		if(zoneDistance > ArmDistance) {
 			g_sheatheArmed = true;
 		}

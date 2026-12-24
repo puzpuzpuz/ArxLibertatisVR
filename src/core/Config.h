@@ -288,9 +288,6 @@ public:
 		//! Holding the inventory button shows a beam to select objects with (see updateVRPointerMode)
 		bool pointerMode;
 		
-		//! How far around the place behind the neck the drawn weapon is put away too (cm, see isAtSheathToSheathe)
-		float sheatheReach;
-		
 		//! Show the in-game HUD panel (otherwise only open interfaces are shown)
 		bool showHud;
 		//! Draw the in-world hand ray for debugging

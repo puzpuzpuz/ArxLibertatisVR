@@ -167,8 +167,7 @@ off.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Do the same to put it away
 (letting go of the grip there works too, if you keep it pressed while you hold the weapon), or hold the weapon over the
-shoulder for a moment with the blade pointing back. VR settings → Easier weapon sheathing sets how far from the neck
-that still works, turn it down if the weapon is put away during fights. Swing to strike: faster, wider swings hit harder. A shield held up
+shoulder for a moment with the blade pointing back. Swing to strike: faster, wider swings hit harder. A shield held up
 towards an attacker blocks part of the hit (the Defense skill helps; VR settings → Physical shield block).
 
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
@@ -186,8 +185,8 @@ keyboard next to the menu.
 ## VR settings
 
 Options → VR settings: turning, snap angle or smooth speed, comfort vignette, physical shield block, improved rune
-drawing, pointing with the inventory button, movement direction, main hand, height, throw strength, weapon sheathing, and
-the desktop view (full screen, window or off; applied after a restart).
+drawing, pointing with the inventory button, movement direction, main hand, height, throw strength, and the desktop
+view (full screen, window or off; applied after a restart).
 
 More settings are in the `[vr]` section of `cfg.ini`. The OpenXR runtime is chosen with `runtime=`:
 

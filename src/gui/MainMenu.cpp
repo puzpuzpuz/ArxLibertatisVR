@@ -1982,17 +1982,6 @@ public:
 			addCenter(std::move(sld));
 		}
 
-		{
-			// 0 to 10 cm
-			std::string_view label = getLocalised("system_menus_options_vr_sheathe_reach", "Easier weapon sheathing");
-			auto sld = std::make_unique<SliderWidget>(sliderSize(), hFontMenu, label);
-			sld->setValue(std::clamp(int(std::round(config.vr.sheatheReach)), 0, 10));
-			sld->valueChanged = [](int value) noexcept {
-				config.vr.sheatheReach = float(value);
-			};
-			addCenter(std::move(sld));
-		}
-
 		addCenter(std::make_unique<Spacer>(hFontMenu->getLineHeight() / 2));
 
 		{
