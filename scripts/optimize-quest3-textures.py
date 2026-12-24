@@ -137,6 +137,8 @@ def normalize_game_relpath(raw_path: str) -> str | None:
 
     Models and precomputed scenes belong into game/graph/, also if they are in graph/ in the input: that is where
     earlier versions of this script put them, and the engine silently ignores them there.
+
+    Textures in cel_shading/ (see cel-shade-textures.py) are ignored: they have the names of the ones they were made from.
     """
     p = raw_path.replace("\\", "/").strip("/")
     if not p:
@@ -153,6 +155,8 @@ def normalize_game_relpath(raw_path: str) -> str | None:
         return None
     # Find root game folder (graph/ or misc/)
     for idx, seg in enumerate(lower_parts):
+        if seg == "cel_shading":
+            return None
         if seg in ("graph", "misc"):
             rel = "/".join(lower_parts[idx:])
             if seg == "graph" and rel.endswith(GAME_DIR_EXTS):

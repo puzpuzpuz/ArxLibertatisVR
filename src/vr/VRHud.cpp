@@ -27,6 +27,7 @@
 #include "core/Core.h"
 #include "game/Entity.h"
 #include "game/Player.h"
+#include "graphics/Renderer.h"
 #include "gui/CinematicBorder.h"
 #include "gui/Hud.h"
 #include "gui/Interface.h"
@@ -102,6 +103,34 @@ TextureContainer * getVRGoldIcon() {
 	return g_hudRoot.purseTexture();
 }
 
+std::vector<VRBackingRing> getVRBackingRings(float radius, float pixel, float edge, Color background) {
+
+	if(!GRenderer->usesCelShading()) {
+		return { { radius, background } };
+	}
+
+	const Color ink(16, 12, 16);
+	const Color metal(206, 134, 62);
+	const Color light(238, 184, 112);
+
+	// Keep the soft edges narrower than the thinnest band so that the rings stay ordered also at low HUD scales
+	edge = std::min(edge, 0.5f * pixel);
+
+	std::vector<VRBackingRing> rings;
+	auto add = [&](float inner, float outer, Color color) {
+		rings.push_back({ radius - inner + edge, color });
+		rings.push_back({ radius - outer, color });
+	};
+	rings.push_back({ radius - 5.4f * pixel, background });
+	add(5.4f * pixel, 4.4f * pixel, ink);
+	add(4.4f * pixel, 3.4f * pixel, light);
+	add(3.4f * pixel, 1.6f * pixel, metal);
+	add(1.6f * pixel, edge, ink);
+	rings.push_back({ radius, Color(0, 0, 0, 0) });
+
+	return rings;
+}
+
 VRHudAreas getVRHudAreas() {
 	
 	VRHudAreas areas;
@@ -120,8 +149,9 @@ VRHudAreas getVRHudAreas() {
 	
 	// The bookmarks stick out of the book
 	Rectf book = g_playerBook.getArea();
-	float margin = 24.f * g_hudRoot.getScale();
-	book = Rectf(book.left - margin, book.top - margin, book.right + margin, book.bottom + margin);
+	areas.bookMargin = 24.f * g_hudRoot.getScale() / getHudDetail();
+	book = Rectf(book.left - areas.bookMargin, book.top - areas.bookMargin,
+	             book.right + areas.bookMargin, book.bottom + areas.bookMargin);
 	areas.bookWidth = toPixels(book).width();
 	if(player.Interface & INTER_PLAYERBOOK) {
 		areas.book = toPixels(book); // Held in a hand (see VRSystem::updateBookPanel)

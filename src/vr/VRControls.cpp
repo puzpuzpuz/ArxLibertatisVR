@@ -1485,19 +1485,30 @@ void drawHandMenuPart(const HandMenuView & view, const Vec3f & middle, TextureCo
                       Color iconColor) {
 	
 	const size_t Segments = 24;
-	TexturedVertex fan[Segments + 2];
-	worldToClipSpace(middle, fan[0]);
-	for(size_t i = 0; i <= Segments; i++) {
+	auto setVertex = [&](TexturedVertex & vertex, size_t i, const VRBackingRing & ring) {
 		float angle = glm::two_pi<float>() * float(i) / float(Segments);
-		Vec3f rim = middle + (view.right * std::cos(angle) + view.down * std::sin(angle)) * HandMenuPartRadius;
-		worldToClipSpace(rim, fan[i + 1]);
-	}
-	background.a = u8(float(background.a) * g_handMenuAlpha);
-	for(TexturedVertex & vertex : fan) {
-		vertex.color = background.toRGBA();
+		worldToClipSpace(middle + (view.right * std::cos(angle) + view.down * std::sin(angle)) * ring.radius, vertex);
+		Color color = ring.color;
+		color.a = u8(float(color.a) * g_handMenuAlpha);
+		vertex.color = color.toRGBA();
+	};
+	std::vector<VRBackingRing> rings = getVRBackingRings(HandMenuPartRadius, HandMenuPartRadius / 32.f, 0.02f,
+	                                                     background);
+	TexturedVertex fan[Segments + 2];
+	setVertex(fan[0], 0, { 0.f, background });
+	for(size_t i = 0; i <= Segments; i++) {
+		setVertex(fan[i + 1], i, rings.front());
 	}
 	GRenderer->ResetTexture(0);
 	EERIEDRAWPRIM(Renderer::TriangleFan, fan, Segments + 2);
+	for(size_t ring = 1; ring < rings.size(); ring++) {
+		TexturedVertex strip[2 * (Segments + 1)];
+		for(size_t i = 0; i <= Segments; i++) {
+			setVertex(strip[2 * i], i, rings[ring - 1]);
+			setVertex(strip[2 * i + 1], i, rings[ring]);
+		}
+		EERIEDRAWPRIM(Renderer::TriangleStrip, strip, 2 * (Segments + 1));
+	}
 	
 	if(icon) {
 		float size = HandMenuPartRadius * 0.68f; // The square icon inside the circle
@@ -1726,7 +1737,10 @@ void drawInventory() {
 	glm::quat orientation;
 	Vec2f size;
 	if(g_vr->getInventoryPanel(texture, position, orientation, size)) {
+		// Drawn like the panels that are not part of the scene, without ink lines and other colors on it
+		GRenderer->setSceneEffectsExcluded(GRenderer->usesCelShading());
 		drawWorldPanel(texture, position, orientation, size);
+		GRenderer->setSceneEffectsExcluded(false);
 	}
 }
 
@@ -1745,8 +1759,11 @@ void drawVRHandMenus() {
 	UseRenderState state(render3D().depthWrite(false).blend());
 	// The icons are transparent too: their texture alpha times the vertex alpha (the default ignores the latter)
 	GRenderer->GetTextureStage(0)->setAlphaOp(TextureStage::OpModulate);
+	// Not in the depth: without this the ink lines of the surfaces behind would be drawn over them, see drawInventory()
+	GRenderer->setSceneEffectsExcluded(GRenderer->usesCelShading());
 	drawItemWheel(view);
 	drawStoredSpells(view);
+	GRenderer->setSceneEffectsExcluded(false);
 	GRenderer->GetTextureStage(0)->setAlphaOp(TextureStage::OpSelectArg1);
 }
 

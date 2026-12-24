@@ -187,7 +187,7 @@ void ExplosionSpell::Launch() {
 		light->intensity = 2.3f;
 		light->fallend = 700.f;
 		light->fallstart = 500.f;
-		light->rgb = Color3f(0.1f, 0.1f, 0.8f) + Color3f(1.f / 3, 1.f / 3, 1.f / 5) * randomColor3f();
+		light->rgb = Color3f(0.1f, 0.1f, 0.8f) + Color3f(1.f / 3, 1.f / 3, 1.f / 5) * randomFlickerColor();
 		light->pos = target;
 		light->duration = 200ms;
 	}
@@ -213,7 +213,7 @@ void ExplosionSpell::Update() {
 	EERIE_LIGHT * light = dynLightCreate(m_light);
 	if(light) {
 		
-		light->rgb = Color3f(0.1f, 0.1f, 0.8f) + randomColor3f() * Color3f(1.f / 3, 1.f / 3, 0.2f);
+		light->rgb = Color3f(0.1f, 0.1f, 0.8f) + randomFlickerColor() * Color3f(1.f / 3, 1.f / 3, 0.2f);
 		light->duration = 200ms;
 		
 		float choice = Random::getf();

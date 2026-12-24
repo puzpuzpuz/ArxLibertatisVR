@@ -90,7 +90,7 @@ static void updateIOLight(Entity * io) {
 			light->pos = io->pos;
 			light->pos += angleToVectorXZ(io->angle.getYaw() - 45.f) * 60.f;
 			light->pos += Vec3f(0.f, -120.f, 0.f);
-			float rr = Random::getf();
+			float rr = randomFlicker(0.f, 1.f);
 			light->fallstart = 140.f + io->flarecount * 0.333333f + rr * 5.f;
 			light->fallend = 220.f + io->flarecount * 0.5f + rr * 5.f;
 			light->intensity = 1.6f;

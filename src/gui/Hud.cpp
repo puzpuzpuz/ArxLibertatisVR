@@ -73,8 +73,8 @@
 
 extern bool WILLRETURNTOFREELOOK;
 
-static const int indicatorVertSpacing = 30;
-static const int indicatorHorizSpacing = 20;
+static float indicatorVertSpacing() { return 30.f * getHudDetail(); }
+static float indicatorHorizSpacing() { return 20.f * getHudDetail(); }
 
 HitStrengthGauge::HitStrengthGauge()
 	: m_emptyTex(nullptr)
@@ -945,8 +945,8 @@ void PrecastSpellsGui::updateRect(const Rectf & parent) {
 	
 	m_rect = createChild(parent, Anchor_BottomRight, size * m_scale, Anchor_BottomLeft);
 	
-	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, indicatorVertSpacing))) {
-		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.bottom - indicatorVertSpacing);
+	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, indicatorVertSpacing()))) {
+		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.bottom - indicatorVertSpacing());
 	}
 }
 
@@ -1179,12 +1179,15 @@ void DamagedEquipmentGui::init() {
 void DamagedEquipmentGui::updateRect(const Rectf & parent) {
 	m_rect = createChild(parent, Anchor_BottomRight, m_size * m_scale, Anchor_BottomLeft);
 	
-	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, indicatorVertSpacing))) {
-		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.bottom - indicatorVertSpacing);
+	// Room for the purse above the open bags and the round backing around the icon (see getVRHudAreas)
+	float vertSpacing = usesDrawnHudPanels() ? std::max(indicatorVertSpacing(), 52.f * m_scale)
+	                                         : indicatorVertSpacing();
+	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, vertSpacing))) {
+		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.bottom - vertSpacing);
 	}
 	
-	if(g_secondaryInventoryHud.rect().overlaps(m_rect  + Vec2f(0.0f, -indicatorHorizSpacing))) {
-		m_rect.move(g_secondaryInventoryHud.rect().right - m_rect.left + indicatorHorizSpacing, 0.0f);
+	if(g_secondaryInventoryHud.rect().overlaps(m_rect  + Vec2f(0.0f, -indicatorHorizSpacing()))) {
+		m_rect.move(g_secondaryInventoryHud.rect().right - m_rect.left + indicatorHorizSpacing(), 0.0f);
 	}
 }
 
@@ -1250,12 +1253,12 @@ void StealthGauge::init() {
 void StealthGauge::updateRect(const Rectf & parent) {
 	m_rect = createChild(parent, Anchor_TopRight, m_size * m_scale, Anchor_BottomLeft);
 	
-	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, indicatorVertSpacing))) {
-		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.top - indicatorVertSpacing);
+	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, indicatorVertSpacing()))) {
+		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.top - indicatorVertSpacing());
 	}
 	
-	if(g_secondaryInventoryHud.rect().overlaps(m_rect  + Vec2f(0.0f, -indicatorHorizSpacing))) {
-		m_rect.move(g_secondaryInventoryHud.rect().right - m_rect.left + indicatorHorizSpacing, 0.0f);
+	if(g_secondaryInventoryHud.rect().overlaps(m_rect  + Vec2f(0.0f, -indicatorHorizSpacing()))) {
+		m_rect.move(g_secondaryInventoryHud.rect().right - m_rect.left + indicatorHorizSpacing(), 0.0f);
 	}
 }
 
@@ -1421,6 +1424,14 @@ void HudRoot::draw() {
 	const float gaugesGap = 4.f * m_scale;
 	const float gaugesMargin = 40.f * m_scale;
 	
+	/*
+	 * VR with cel shading: the icons that are shown get metal rings around them (see getVRBackingRings), with space
+	 * between them and to the edges. The others only get in their way, also of the cursor: they are moved out of the
+	 * screen.
+	 */
+	const bool panels = usesDrawnHudPanels();
+	const float ringMargin = panels ? 30.f * m_scale : 0.f;
+	const Rectf hidden(Vec2f(-10000.f), 0.f, 0.f);
 	
 	hitStrengthGauge.updateRect(Rectf(g_size));
 	hitStrengthGauge.update();
@@ -1433,33 +1444,42 @@ void HudRoot::draw() {
 	mecanismIcon.update();
 	screenArrows.update();
 	
-	changeLevelIconGui.update(Rectf(g_size));
-	memorizedRunesHud.update(changeLevelIconGui.rect());
+	if(panels) {
+		// In the bottom right corner, there are texts at the top
+		Vec2f position = Vec2f(g_size.bottomRight()) - Vec2f(ringMargin, ringMargin + 32.f * m_scale);
+		changeLevelIconGui.update(Rectf(position, 0.f, 0.f));
+		memorizedRunesHud.update(Rectf(Vec2f(g_size.topRight()), 0.f, 0.f));
+	} else {
+		changeLevelIconGui.update(Rectf(g_size));
+		memorizedRunesHud.update(changeLevelIconGui.rect());
+	}
 	
-	quickSaveIconGui.update(Rectf(g_size));
+	quickSaveIconGui.update(panels ? hidden : Rectf(g_size));
 	
 	{
 		Rectf spacer;
 		spacer.left = healthGauge.rect().right;
 		if(gaugesTogether) {
-			spacer.left += gaugesGap + healthGauge.rect().width() + gaugesMargin; // After the mana gauge
+			// After the mana gauge
+			spacer.left += gaugesGap + healthGauge.rect().width() + (panels ? 0.5f * ringMargin : gaugesMargin);
 		}
 		spacer.bottom = float(g_size.bottom);
-		spacer.top = spacer.bottom - indicatorVertSpacing;
-		spacer.right = spacer.left + indicatorHorizSpacing;
+		spacer.top = spacer.bottom - indicatorVertSpacing();
+		spacer.right = spacer.left + indicatorHorizSpacing();
 		stealthGauge.updateRect(spacer);
 	}
 	stealthGauge.update();
 	
-	damagedEquipmentGui.updateRect(stealthGauge.rect());
+	// Above the purse at the inventory
+	damagedEquipmentGui.updateRect(stealthGauge.rect() + (panels ? Vec2f(ringMargin, -132.f * m_scale) : Vec2f(0.f)));
 	if(player.torch && damagedEquipmentGui.rect().overlaps(currentTorchIconGui.rect())) {
-		Vec2f offset = Vec2f(currentTorchIconGui.rect().right - stealthGauge.rect().right + indicatorHorizSpacing,
+		Vec2f offset = Vec2f(currentTorchIconGui.rect().right - stealthGauge.rect().right + indicatorHorizSpacing(),
 		                     0.0f);
 		damagedEquipmentGui.updateRect(stealthGauge.rect() + offset);
 	}
 	damagedEquipmentGui.update();
 	
-	precastSpellsGui.updateRect(damagedEquipmentGui.rect());
+	precastSpellsGui.updateRect(panels ? hidden : damagedEquipmentGui.rect());
 	precastSpellsGui.update();
 	
 	UseRenderState state(render2D());
@@ -1485,7 +1505,7 @@ void HudRoot::draw() {
 	healthGauge.updateInput(mousePos);
 	healthGauge.update();
 	
-	stealIconGui.updateRect(healthGauge.rect());
+	stealIconGui.updateRect(panels ? hidden : healthGauge.rect());
 	
 	damagedEquipmentGui.draw();
 	
@@ -1523,7 +1543,7 @@ void HudRoot::draw() {
 		
 		healthGauge.draw();
 		
-		if(bRenderInCursorMode) {
+		if(bRenderInCursorMode && !panels) {
 			if(!MAGICMODE) {
 				mecanismIcon.draw();
 			}
@@ -1536,7 +1556,7 @@ void HudRoot::draw() {
 		{
 			Vec2f gap(0.f, gaugesTogether ? gaugesMargin : 3.f); // Out of the round backing of the gauges
 			Rectf spacer = createChild(manaGauge.rect(), Anchor_TopRight, gap, Anchor_BottomRight);
-			backpackIconGui.update(spacer);
+			backpackIconGui.update(panels ? hidden : spacer);
 		}
 		
 		{
@@ -1551,7 +1571,8 @@ void HudRoot::draw() {
 		
 		{
 			Rectf spacer = createChild(purseIconGui.rect(), Anchor_TopRight, Vec2f(0, 3), Anchor_BottomRight);
-			levelUpIconGui.update(spacer);
+			// Between an open container and the inventory
+			levelUpIconGui.update(panels ? stealthGauge.rect() + Vec2f(0.f, -200.f * m_scale) : spacer);
 		}
 
 		#if ARX_HAVE_OPENXR
@@ -1574,14 +1595,14 @@ void HudRoot::draw() {
 	}
 	
 	precastSpellsGui.draw();
-	activeSpellsGui.update(hudSlider);
+	activeSpellsGui.update(panels ? hidden : hudSlider);
 	activeSpellsGui.updateInput(mousePos);
 	activeSpellsGui.draw();
 	
 }
 
 void HudRoot::recalcScale() {
-	setScale(getInterfaceScale(config.interface.hudScale, config.interface.hudScaleInteger));
+	setScale(getInterfaceScale(config.interface.hudScale, config.interface.hudScaleInteger) * getHudDetail());
 }
 
 

@@ -88,7 +88,7 @@ void RuneOfGuardingSpell::Update() {
 	
 	EERIE_LIGHT * light = lightHandleGet(m_light);
 	if(light) {
-		float fa = Random::getf(0.85f, 1.0f);
+		float fa = randomFlicker(0.85f, 1.0f);
 		light->intensity = 0.7f + 2.3f * fa;
 		light->fallend = 350.f;
 		light->fallstart = 150.f;

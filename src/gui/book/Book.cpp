@@ -43,6 +43,7 @@
 #include "graphics/texture/TextureStage.h"
 #include "gui/Cursor.h"
 #include "gui/Hud.h"
+#include "gui/Interface.h"
 #include "gui/MiniMap.h"
 #include "gui/Speech.h"
 #include "gui/TextManager.h"
@@ -448,12 +449,12 @@ bool PlayerBook::needsUpdate() {
 	
 	if(lastRatio == g_sizeRatio
 	   && lastScaleSetting == config.interface.bookScale
-	   && lastHudScale == g_hudRoot.getScale()
+	   && lastHudScale == g_hudRoot.getScale() / getHudDetail()
 	   && lastMenuMode == ARXmenu.mode()) {
 		return false;
 	} else {
 		lastRatio = g_sizeRatio;
-		lastHudScale = g_hudRoot.getScale();
+		lastHudScale = g_hudRoot.getScale() / getHudDetail();
 		lastScaleSetting = config.interface.bookScale;
 		lastMenuMode = ARXmenu.mode();
 		return true;
@@ -483,9 +484,9 @@ void PlayerBook::updateRect() {
 	                   bookRectOrig.height() * scale);
 	
 	if(ARXmenu.mode() != Mode_CharacterCreation) {
-		Rectf availableArea((bookRectOrig.topLeft() + Vec2f(10.f, 0.f)) * g_hudRoot.getScale(),
-		                    Vec2f(g_size.bottomRight())
-		                    - (Vec2f(640.f, 480.f) - bookRectOrig.bottomRight()) * g_hudRoot.getScale());
+		float hudScale = g_hudRoot.getScale() / getHudDetail();
+		Rectf availableArea((bookRectOrig.topLeft() + Vec2f(10.f, 0.f)) * hudScale,
+		                    Vec2f(g_size.bottomRight()) - (Vec2f(640.f, 480.f) - bookRectOrig.bottomRight()) * hudScale);
 		// Move book horizontally to make place for other HUD elements if needed
 		// Otherwise keep it centered in the whole screen
 		if(g_bookRect.left < availableArea.left) {

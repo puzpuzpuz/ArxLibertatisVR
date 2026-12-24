@@ -20,6 +20,9 @@
 #ifndef ARX_VR_VRHUD_H
 #define ARX_VR_VRHUD_H
 
+#include <vector>
+
+#include "graphics/Color.h"
 #include "math/Rectangle.h"
 
 class Entity;
@@ -55,6 +58,7 @@ struct VRHudAreas {
 
 	float hudScale = 1.f; //!< Screen pixels per interface pixel of the gauges and the inventory
 	float mapScale = 1.f; //!< Screen pixels per interface pixel of the mini map
+	float bookMargin = 0.f; //!< Screen pixels around the cover of the book, for its bookmarks
 
 };
 
@@ -69,6 +73,24 @@ struct VRHudAreas {
  *         open container or shop, or the book (equipment)
  */
 [[nodiscard]] bool isVRItemDropArea(Vec2s pos);
+
+//! The color of a round backing at a distance from its center, blended to the next one
+struct VRBackingRing {
+	float radius;
+	Color color;
+};
+
+/*!
+ * The round backings of the icons at the wrist and in the menus at the hands: a plain color, with cel shading in a metal
+ * ring between ink lines
+ *
+ * \param radius the size of the backing, in any unit
+ * \param pixel the size of an interface pixel in that unit, for the width of the ring
+ * \param edge the width of the soft edges
+ *
+ * \return the rings from the inside to the outside, everything inside of the first one has the same color
+ */
+[[nodiscard]] std::vector<VRBackingRing> getVRBackingRings(float radius, float pixel, float edge, Color background);
 
 //! \return the icon of the purse, shown at the end of the pointer while gold is selected to give
 [[nodiscard]] TextureContainer * getVRGoldIcon();

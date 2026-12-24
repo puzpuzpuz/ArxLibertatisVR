@@ -53,7 +53,10 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include <string>
 #include <utility>
 
+#include <boost/algorithm/string/predicate.hpp>
+
 #include "graphics/Renderer.h"
+#include "graphics/image/Image.h"
 #include "graphics/texture/Texture.h"
 
 #include "io/resource/ResourcePath.h"
@@ -120,30 +123,126 @@ TextureContainer::~TextureContainer() {
 	
 }
 
+//! Textures for cel shading have the same names as the ones they replace in this directory
+static const std::string_view celShadingDirectory = "cel_shading";
+
+static bool isCelShadingPath(const res::path & path) {
+	std::string_view str = path.string();
+	return boost::starts_with(str, celShadingDirectory) && str.size() > celShadingDirectory.size()
+	       && str[celShadingDirectory.size()] == '/';
+}
+
+/*!
+ * \return the name of the variant of a texture for cel shading, or an empty path if there is none or it is not needed
+ */
+static res::path findCelShadingTexture(const res::path & name, bool compressed) {
+	
+	if(!GRenderer->usesCelShading()) {
+		return res::path();
+	}
+	
+	res::path variant = res::path(celShadingDirectory) / name;
+	for(std::string_view ext : { ".ktx", ".png" }) {
+		res::path file = variant;
+		if((compressed || ext != ".ktx") && g_resources->getFile(file.append(ext))) {
+			return variant;
+		}
+	}
+	
+	return res::path();
+}
+
+void TextureContainer::updateCelShading() {
+	
+	size_t count = 0;
+	for(TextureContainer * texture = g_ptcTextureList; texture; texture = texture->m_pNext) {
+		if(!texture->m_pTexture || texture->m_loadedName.empty()) {
+			continue;
+		}
+		// Not always m_texName, see ARX_PLAYER_Restore_Skin()
+		const res::path name = texture->m_loadedName;
+		bool current = isCelShadingPath(texture->m_pTexture->getFileName());
+		bool wanted = !findCelShadingTexture(name, texture->canUseCompressed()).empty();
+		if(current != wanted) {
+			texture->LoadFile(name);
+			count++;
+		}
+	}
+	
+	if(count) {
+		LogInfo << "Reloaded " << count << " textures for cel shading " << (GRenderer->usesCelShading() ? "on" : "off");
+	}
+	
+}
+
+//! Find an uncompressed image by its name without an extension
+static bool findImageFile(const res::path & name, res::path & file) {
+	
+	file = name;
+	bool found = g_resources->getFile(file.append(".png")) != nullptr;
+	found = found || g_resources->getFile(file.set_ext("jpg"));
+	found = found || g_resources->getFile(file.set_ext("jpeg"));
+	found = found || g_resources->getFile(file.set_ext("bmp"));
+	found = found || g_resources->getFile(file.set_ext("tga"));
+	
+	return found;
+}
+
+bool TextureContainer::canUseCompressed() const {
+	return !(m_dwFlags & Intensity) && GRenderer->supportsASTC();
+}
+
 bool TextureContainer::LoadFile(const res::path & strPathname) {
+	
+	res::path celShadingPath = findCelShadingTexture(strPathname, canUseCompressed());
+	if(!celShadingPath.empty()) {
+		
+		/*
+		 * The interface is laid out with the size of the images, the ones for cel shading have more pixels: keep the
+		 * original size. Not needed for the textures of the 3D scene, where only the texture coordinates matter.
+		 */
+		bool keepSize = !boost::starts_with(strPathname.string(), "graph/obj3d/textures/");
+		Image original;
+		if(keepSize) {
+			res::path file;
+			if(!findImageFile(strPathname, file) || !original.load(file)) {
+				original.reset();
+			}
+		}
+		
+		if((!keepSize || original.isValid()) && loadTextureFile(celShadingPath, true)) {
+			if(keepSize) {
+				m_size = Vec2i(s32(original.getWidth()), s32(original.getHeight()));
+			}
+			m_loadedName = strPathname;
+			return true;
+		}
+		
+		LogWarning << "Using the original texture instead of " << celShadingPath;
+	}
+	
+	if(!loadTextureFile(strPathname, !(m_dwFlags & NoMipmap))) {
+		return false;
+	}
+	
+	m_loadedName = strPathname;
+	return true;
+}
+
+bool TextureContainer::loadTextureFile(const res::path & strPathname, bool mipmaps) {
 	
 	res::path ktxPath;
 	bool hasKtx = false;
-	if(!(m_dwFlags & Intensity) && GRenderer->supportsASTC()) {
+	if(canUseCompressed()) {
 		ktxPath = strPathname;
 		ktxPath.append(".ktx");
 		hasKtx = g_resources->getFile(ktxPath) != nullptr;
 	}
 
-	auto findUncompressedPath = [&strPathname](res::path & outPath) {
-		outPath = strPathname;
-		bool found = g_resources->getFile(outPath.append(".png")) != nullptr;
-		found = found || g_resources->getFile(outPath.set_ext("jpg"));
-		found = found || g_resources->getFile(outPath.set_ext("jpeg"));
-		found = found || g_resources->getFile(outPath.set_ext("bmp"));
-		found = found || g_resources->getFile(outPath.set_ext("tga"));
-		return found;
-	};
-
 	res::path tempPath;
 	bool foundFallback = false;
 	if(!hasKtx) {
-		foundFallback = findUncompressedPath(tempPath);
+		foundFallback = findImageFile(strPathname, tempPath);
 		if(!foundFallback) {
 			LogError << strPathname << " not found";
 			return false;
@@ -158,7 +257,7 @@ bool TextureContainer::LoadFile(const res::path & strPathname) {
 	
 	Texture::TextureFlags baseFlags = 0;
 	
-	if(!(m_dwFlags & NoMipmap)) {
+	if(mipmaps) {
 		baseFlags |= Texture::HasMipmaps;
 	}
 	
@@ -172,7 +271,7 @@ bool TextureContainer::LoadFile(const res::path & strPathname) {
 			loaded = true;
 		} else {
 			LogWarning << "Failed to load compressed texture " << ktxPath << ", falling back to uncompressed";
-			foundFallback = findUncompressedPath(tempPath);
+			foundFallback = findImageFile(strPathname, tempPath);
 		}
 	}
 
@@ -242,6 +341,9 @@ bool TextureContainer::CreateHalo() {
 	
 	Image srcImage;
 	res::path srcPath = m_pTexture->getFileName();
+	if(isCelShadingPath(srcPath) && !findImageFile(m_loadedName, srcPath)) {
+		return false;
+	}
 	if(srcPath.ext() == ".ktx") {
 		bool loaded = false;
 		for(const char * ext : { "png", "jpg", "jpeg", "bmp", "tga" }) {

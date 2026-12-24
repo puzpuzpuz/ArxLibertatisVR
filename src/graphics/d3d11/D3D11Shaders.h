@@ -1297,6 +1297,10 @@ cbuffer GradingConstants : register(b5) {
 	float4 gradeShadows;   // rgb = color offset in dark areas
 	float4 gradeHighlights; // rgb = color offset in bright areas
 	float4 gradeTone;      // x = exposure, y = gamma (< 1 brightens dark areas), z = contrast pivot
+	#ifdef CEL_SHADING
+	float4 celView;        // x, y = 1 / distance from the depth: (depth - x) * y, z = size of a pixel at distance 1,
+	                       // w = 1 if the scene has both eyes side by side
+	#endif
 };
 
 half4_t applyColorGrading(half3_t color, float2 uv) {
@@ -1721,7 +1725,105 @@ half_t worldShadow(float3 position, float3 normal, half3_t lighting) {
 
 )HLSL"
 R"HLSL(
-#ifdef SIMPLE_SHADER
+#ifdef CEL_SHADER
+/*
+ * Cel shading of opaque world geometry and models: the light changes in a few soft steps, instead of the relief and
+ * highlights of the other shaders.
+ *
+ * The flat tones and thin ink lines of a surface are drawn into its texture, see scripts/cel-shade-textures.py. Here
+ * they are only filtered like any other texture, so that they do not change with the view. The shadows are applied
+ * after the steps: otherwise small changes of the light would move hard borders over the surfaces.
+ */
+#ifdef NO_ALPHA_TEST
+[earlydepthstencil]
+#endif
+PSOutput psMain(PSInput input) {
+
+	const half_t lift = half_t(0.45); // Of dark light, 0 to 1
+	const half_t steps = half_t(4);
+	const half_t stepStrength = half_t(0.55);
+	const half_t stepSoftness = half_t(0.28);
+	const half_t rimStrength = half_t(0.24);
+
+	bool model = surfaceParams.w != 0;
+	bool lava = effectParams.y > 0;
+	float2 uv = input.uv0;
+	[branch] if(lava) {
+		uv += lavaFlow(input.world, effectParams.x);
+	}
+	half4_t texel = half4_t(1, 1, 1, 1);
+	half_t alpha = input.color.a;
+	if(stages[0].z != 0) {
+		texel = half4_t(texture0.Sample(sampler0, uv));
+		alpha = combineAlpha(stages[0].y, alpha, texel.a);
+	}
+	#ifndef NO_ALPHA_TEST
+	if(alpha <= half_t(fogParams.w)) {
+		discard;
+	}
+	#endif
+
+	half3_t light = input.color.rgb;
+	float normalLength = dot(input.normal, input.normal);
+	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
+	[branch] if(!model && lightCount.x > 0 && normalLength > 0.01) {
+		half3_t dynamicLight, specular;
+		pixelLighting(input.world, normal, normal, lightCount.x, lightCount.x, 0, dynamicLight, specular);
+		light += dynamicLight;
+	}
+	light = saturate(light);
+
+	half_t level = max(light.r, max(light.g, light.b));
+	half_t lifted = lerp(level, sqrt(level), lift);
+	half_t x = lifted * steps;
+	half_t stepped = (floor(x) + smoothstep(half_t(0.5) - stepSoftness, half_t(0.5) + stepSoftness, frac(x))) / steps;
+	half_t brightness = lerp(lifted, stepped, stepStrength) + half_t(0.03);
+	#ifdef WORLD_SHADOWS
+	[branch] if(normalLength > 0.01) {
+		brightness *= worldShadow(input.world, normal, light);
+	}
+	#endif
+	if(lava) {
+		brightness = lerp(brightness, half_t(1), half_t(0.9));
+	}
+
+	// The torches are very orange: with less of their color the surfaces keep their own. Dark light is cold.
+	float3 hue = lerp(float3(1, 1, 1), float3(light) / max(level, 0.001), 0.62);
+	hue *= lerp(float3(0.72, 0.9, 1.25), float3(1.03, 1, 0.94), smoothstep(0.08, 0.5, level));
+	half3_t color = half3_t(hue) * brightness;
+	if(stages[0].z != 0) {
+		color = combineColor(stages[0].x, color, texel.rgb);
+	}
+
+	// Light around the silhouette of models
+	[branch] if(model && normalLength > 0.01) {
+		float3 view = input.view * rsqrt(max(dot(input.view, input.view), 1e-8));
+		half_t rim = half_t(1 - saturate(dot(normal, view)));
+		color += light * (half_t(0.15) + texel.rgb) * (smoothstep(half_t(0.6), half_t(0.9), rim) * rimStrength);
+	}
+
+	if(lava) {
+		float luma = dot(float3(color), float3(0.299, 0.587, 0.114));
+		color += half3_t(1, 0.45, 0.08) * half_t(smoothstep(0.35, 0.8, luma) * lavaPulse(input.world, effectParams.x)
+		                                         * 0.5 * effectParams.y);
+	}
+	if(fogParams.z != 0) {
+		half_t f = half_t(saturate((fogParams.y - input.fog) / max(fogParams.y - fogParams.x, 0.0001)));
+		color = lerp(half3_t(fogColor.rgb), color, f);
+	}
+
+	// Instead of 0, the scene alpha is slightly above 0 for models: the outlines in psCelShading() look for that
+	PSOutput o;
+	o.color = half4_t(saturate(color), clearAlpha ? (model ? half_t(8.0 / 255) : half_t(0)) : alpha);
+	return o;
+}
+#endif
+
+)HLSL"
+R"HLSL(
+#ifdef CEL_SHADER
+// See above
+#elif defined(SIMPLE_SHADER)
 #ifdef NO_ALPHA_TEST
 [earlydepthstencil]
 #endif
@@ -2162,6 +2264,128 @@ half4_t psColorGradingBloomArray(BlitMultiviewOutput input) : SV_Target {
 half4_t psColorGradingSubpass(BlitOutput input) : SV_Target {
 	return ditheredGrading(half3_t(subpassColor.SubpassLoad().rgb), input.uv, input.position.xy);
 }
+
+)HLSL"
+R"HLSL(
+#ifdef CEL_SHADING
+/*
+ * Color grading for cel shading, with ink outlines from the scene depth. Panels of the interface in the scene (the held
+ * book, the inventory, the menus at the hands) stay as they are, the scene alpha is how much they cover: see
+ * setSceneEffectsExcluded().
+ */
+
+#ifdef CEL_SHADING_ARRAY
+Texture2DArray<float> outlineDepth : register(t2);
+#define OUTLINE_GATHER(u, v) \
+	((outlineDepth.Gather(sampler1, float3((texel + float2(u, v)) * pixel, float(layer))) - celView.x) * celView.y)
+#else
+Texture2D<float> outlineDepth : register(t2);
+#define OUTLINE_GATHER(u, v) ((outlineDepth.Gather(sampler1, (texel + float2(u, v)) * pixel) - celView.x) * celView.y)
+#endif
+
+/*
+ * How dark the outline is at a pixel, 0 to 1
+ *
+ * 1 / distance is linear on the screen for flat surfaces, so its second difference is zero everywhere but at edges:
+ * convex ones and silhouettes on the side of the closer surface are positive, corners between walls are negative.
+ * It is averaged over 5x5 texels for lines with smooth borders that fade in and out when the view changes.
+ */
+float inkOutline(float2 uv, uint layer, bool model) {
+
+	uint width, height;
+	#ifdef CEL_SHADING_ARRAY
+	uint layers;
+	outlineDepth.GetDimensions(width, height, layers);
+	#else
+	outlineDepth.GetDimensions(width, height);
+	#endif
+	float2 pixel = 1 / float2(width, height);
+	float2 texel = floor(uv * float2(width, height));
+
+	#ifndef CEL_SHADING_ARRAY
+	// The two texels at the inner edge of an eye would be compared with the other eye next to it
+	if(celView.w != 0 && abs(texel.x + 0.5 - 0.5 * float(width)) < 2) {
+		return 0;
+	}
+	#endif
+
+	// Texels -2 to 3 around the pixel, four in each: x = (0, 1), y = (1, 1), z = (1, 0), w = (0, 0)
+	float4 g00 = OUTLINE_GATHER(-1, -1), g10 = OUTLINE_GATHER(1, -1), g20 = OUTLINE_GATHER(3, -1);
+	float4 g01 = OUTLINE_GATHER(-1,  1), g11 = OUTLINE_GATHER(1,  1), g21 = OUTLINE_GATHER(3,  1);
+	float4 g02 = OUTLINE_GATHER(-1,  3), g12 = OUTLINE_GATHER(1,  3), g22 = OUTLINE_GATHER(3,  3);
+
+	// Opposite texels: (1, 0) (0, 1) (1, 1) (1, -1) | (2, 0) (0, 2) (2, 2) (2, -2) | (2, 1) (1, 2) (2, -1) (1, -2)
+	float center = max(g11.w, 1e-6);
+	float4 a0 = float4(g11.z, g11.x, g11.y, g10.y), b0 = float4(g01.z, g10.x, g00.y, g01.y);
+	float4 a1 = float4(g21.w, g12.w, g22.w, g20.w), b1 = float4(g01.w, g10.w, g00.w, g02.w);
+	float4 a2 = float4(g21.x, g12.z, g20.x, g10.z), b2 = float4(g00.x, g00.z, g01.x, g02.z);
+	float scale = 1 / (center * celView.z);
+	float4 bend0 = (2 * center - a0 - b0) * scale * float4(1, 1, 0.7071, 0.7071);
+	float4 bend1 = (2 * center - a1 - b1) * scale * float4(0.5, 0.5, 0.3536, 0.3536);
+	float4 bend2 = (2 * center - a2 - b2) * scale * 0.4472;
+	const float4 weights0 = float4(1.3, 1.3, 1, 1);
+	const float4 weights1 = float4(0.55, 0.55, 0.3, 0.3);
+	const float4 weights2 = float4(0.45, 0.45, 0.45, 0.45);
+	const float total = 8.1;
+
+	// Models are made of large triangles, most of the edges between them are not meant to be seen
+	float low = model ? 3 : 1;
+	float high = low * 2.5;
+	float edge = (dot(smoothstep(low, high, bend0), weights0) + dot(smoothstep(low, high, bend1), weights1)
+	              + dot(smoothstep(low, high, bend2), weights2)) / total;
+
+	// Corners between walls, but not the surface behind a silhouette
+	float limit = center * (1 + 14 * celView.z);
+	float corner = (dot(smoothstep(1.2, 3, -bend0) * step(max(a0, b0), limit), weights0)
+	                + dot(smoothstep(1.2, 3, -bend1) * step(max(a1, b1), limit), weights1)
+	                + dot(smoothstep(1.2, 3, -bend2) * step(max(a2, b2), limit), weights2)) / total;
+
+	float ink = max(smoothstep(0.147, 0.63, edge), 0.55 * smoothstep(0.35, 0.8, corner));
+
+	// Far away the lines would only be noise
+	return ink * smoothstep(0, 0.6, 1.25 - 1 / (center * 2000));
+}
+
+#ifdef CEL_SHADING_ARRAY
+half4_t psCelShading(BlitMultiviewOutput input) : SV_Target {
+	uint layer = input.viewIndex;
+	float4 scene = texture0Array.Sample(sampler0, float3(input.uv, float(layer)));
+	float3 unbloomed = scene.rgb;
+	#ifdef CEL_SHADING_BLOOM
+	scene.rgb += sampleFusedBloomArray(input.uv, layer);
+	#endif
+#else
+half4_t psCelShading(BlitOutput input) : SV_Target {
+	uint layer = 0;
+	float4 scene = texture0.Sample(sampler0, input.uv);
+	float3 unbloomed = scene.rgb;
+#endif
+
+	// See the end of psMain() for cel shading
+	bool model = scene.a > 4.0 / 255;
+	float ink = inkOutline(input.uv, layer, model);
+	// Flames and other glowing sprites cover the lines but are not in the depth. Surfaces hardly ever get this bright.
+	// Dark smoke and water are not in the depth either: nothing tells them apart here, the lines stay visible in them.
+	ink *= 1 - smoothstep(0.88, 1, max(unbloomed.r, max(unbloomed.g, unbloomed.b)));
+
+	float3 color = applyColorGrading(half3_t(saturate(scene.rgb)), input.uv).rgb * 1.2;
+	float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+	color = max(lerp(luma.xxx, color, 1.1), 0);
+	// Cold shadows and warm light
+	float3 split = lerp(float3(0.78, 0.92, 1.3), float3(1.04, 1.0, 0.95), smoothstep(0.02, 0.4, luma));
+	color *= lerp(float3(1, 1, 1), split, 0.35);
+	color = max((color - 0.25) * 1.1 + 0.25, 0);
+	// Bright colors keep their hue
+	color = lerp(color, 1 - exp(-color * 1.25), smoothstep(0.55, 1.1, max(color.r, max(color.g, color.b))));
+	// ... and the core of flames stays white
+	color = lerp(color, 1, smoothstep(0.7, 1, min(unbloomed.r, min(unbloomed.g, unbloomed.b))));
+
+	color *= 1 - ink * 0.846;
+	color = lerp(color, unbloomed, saturate(scene.a * 1.1 - 0.1));
+
+	return half4_t(dither(half3_t(color), input.position.xy), half_t(1));
+}
+#endif
 
 )HLSL";
 

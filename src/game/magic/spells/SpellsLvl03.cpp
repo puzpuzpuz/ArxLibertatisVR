@@ -267,7 +267,7 @@ void FireballSpell::Update() {
 		light->intensity = 2.2f;
 		light->fallend = 500.f;
 		light->fallstart = 400.f;
-		light->rgb = Color3f(1.0f, 0.6f, 0.3f) - Color3f(0.3f, 0.1f, 0.1f) * randomColor3f();
+		light->rgb = Color3f(1.0f, 0.6f, 0.3f) - Color3f(0.3f, 0.1f, 0.1f) * randomFlickerColor();
 	}
 	
 	Sphere sphere = Sphere(eCurPos, std::max(m_level * 2.f, 12.f));

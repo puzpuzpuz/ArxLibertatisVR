@@ -156,14 +156,17 @@ public:
 	void setBloom(float strength) override;
 	bool supportsColorGrading() const override { return true; }
 	void setColorGrading(std::string_view preset) override;
+	bool supportsCelShading() const override;
+	void setCelShading(bool enabled) override;
+	bool usesCelShading() const override { return m_celShading; }
 	void setSceneEffectsExcluded(bool excluded) override { m_sceneEffectsExcluded = excluded; }
 	bool needsModelNormals() const override {
-		return m_specularStrength > 0.f || m_pixelLighting || reliefMapsEnabled();
+		return m_specularStrength > 0.f || m_pixelLighting || m_celShading || reliefMapsEnabled();
 	}
 	void savePipelineCache() override;
 
 	bool reliefMapsEnabled() const {
-		return (m_normalMapStrength > 0.f || m_parallaxStrength > 0.f) && m_reliefPixelShader;
+		return !m_celShading && (m_normalMapStrength > 0.f || m_parallaxStrength > 0.f) && m_reliefPixelShader;
 	}
 
 	/*!
@@ -372,8 +375,8 @@ private:
 		StereoPassDirectGrading = 3, //!< 2-subpass multiview VkRenderPass2: scene -> transient GMEM -> graded swapchain
 	};
 
-	//! mode, samples, hasFdm, storeStencil
-	typedef std::tuple<uint8_t, uint32_t, bool, bool> StereoRenderPassKey;
+	//! mode, samples, hasFdm, storeStencil, resolveDepth
+	typedef std::tuple<uint8_t, uint32_t, bool, bool, bool> StereoRenderPassKey;
 	//! renderPass, attachment views [0..4], width, height
 	typedef std::tuple<VkRenderPass, VkImageView, VkImageView, VkImageView, VkImageView, VkImageView, s32, s32>
 		StereoFramebufferKey;
@@ -604,9 +607,12 @@ private:
 		bool sceneMask = false; //!< The pixel shader reads the scene stencil (t4)
 		bool inputAttachment = false; //!< Source binding is VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT (no sampler)
 		bool secondSource = false; //!< The pixel shader reads a second sampled image (t1)
+		bool outlineDepth = false; //!< The pixel shader reads the scene depth (t2, s1), see useOutlineDepth()
 	};
-	//! Vertex shader, pixel shader, target format, render pass (VK_NULL_HANDLE for dynamic), subpass, additive, overlay
-	typedef std::tuple<VkShaderModule, VkShaderModule, VkFormat, VkRenderPass, uint32_t, bool, bool> PostPipelineKey;
+	//! Vertex shader, pixel shader, target format, render pass (VK_NULL_HANDLE for dynamic), subpass, additive, overlay,
+	//! preserve the alpha of the target
+	typedef std::tuple<VkShaderModule, VkShaderModule, VkFormat, VkRenderPass, uint32_t, bool, bool, bool>
+		PostPipelineKey;
 
 	//! A part of a full-screen pass: one eye of the stereo scene, or everything
 	struct PostRegion {
@@ -618,7 +624,7 @@ private:
 	void releasePostProcessResources();
 	bool createPostLayout(PostLayout & layout, uint32_t constantsBinding, bool sceneMask,
 	                      bool inputAttachment = false, uint32_t secondConstantsBinding = 0,
-	                      bool secondSource = false);
+	                      bool secondSource = false, bool outlineDepth = false);
 	void releasePostLayout(PostLayout & layout);
 	//! \param format VK_FORMAT_UNDEFINED for the window target
 	VkPipeline getPostPipeline(VkShaderModule pixelShader, const char * entry, const PostLayout & layout,
@@ -661,7 +667,7 @@ private:
 	bool runDirectGradingSubpass();
 
 	VkRenderPass getStereoRenderPass(StereoPassMode mode, VkSampleCountFlagBits samples, bool hasFdm,
-	                                 bool storeStencil);
+	                                 bool storeStencil, bool resolveDepth = false);
 	VkRenderPass getStereoComposeRenderPass(bool hasFdm);
 	VkRenderPass getBloomRenderPass(bool additive);
 	VkFramebuffer getStereoFramebuffer(VkRenderPass renderPass, const VkImageView * attachments, uint32_t count,
@@ -697,6 +703,19 @@ private:
 	void releaseRuntimeColorImageViews();
 	void clearRuntimeImageViews();
 	bool hasSceneStencilView() const { return m_sceneStencilViews[0] != VK_NULL_HANDLE; }
+	//! The scene alpha is 0 but where effects are left out (see setSceneEffectsExcluded), also in the background
+	bool usesSceneAlphaMask() const { return m_sceneMobileBloom || m_celShading; }
+	//! Create what the outlines of the cel shading need besides m_sceneDepth, \return false if there are no outlines
+	bool createOutlineDepth(const Vec2i & size, VkSampleCountFlagBits samples, uint32_t layers);
+	void releaseOutlineDepth();
+	//! The scene depth can be sampled for the outlines of the cel shading
+	bool hasOutlineDepth() const { return m_outlineDepthViews[0] != VK_NULL_HANDLE; }
+	//! The single-sampled depth of the scene
+	ImageTarget & outlineDepth() { return m_outlineDepth.image ? m_outlineDepth : m_sceneDepth; }
+	//! For the multisampled scene: like transition(), but depth is resolved in the color attachment output stage
+	void transitionOutlineDepth(VkImageLayout layout);
+	//! Choose the view of the scene depth for the next cel shading pass, only while not rendering
+	void useOutlineDepth(VkImageView view);
 	VkPipeline getReliefPipeline();
 	VkDescriptorSet allocateUploadDescriptorSet(VkDescriptorSetLayout layout);
 	//! Generate or release the relief maps of all textures after the setting changed
@@ -785,6 +804,10 @@ private:
 	ImageTarget m_sceneResolved; //!< Only with MSAA, resolved at the end of rendering
 	//! The stencil of m_sceneDepth, sampled by the effects: 1 where they are left out (see setSceneEffectsExcluded)
 	VkImageView m_sceneStencilViews[2] = {};
+	ImageTarget m_outlineDepth; //!< First sample of the depth, only with cel shading and MSAA
+	VkImageView m_outlineDepthViews[3] = {}; //!< Depth for the cel shading: layer 0, layer 1 and all layers
+	VkImageView m_postOutlineDepth = VK_NULL_HANDLE; //!< Bound for the next cel shading pass
+	glm::mat4x4 m_outlineProjection = glm::mat4x4(0.f); //!< Projection of the scene, for distances from the depth
 	bool m_sceneEffectsExcluded = false; //!< The draws mark their pixels in the scene stencil
 	PendingClear m_pendingClear[TargetCount]; //!< Deferred full-target clears folded into VK_ATTACHMENT_LOAD_OP_CLEAR
 	VkSampleCountFlagBits m_sceneSamples;
@@ -841,6 +864,10 @@ private:
 	VkShaderModule m_pixelShaderModel; //!< Opaque models with relief and highlights, without special materials
 	VkShaderModule m_pixelShaderWorldReliefShadow; //!< Samples the shadow maps
 	VkShaderModule m_pixelShaderWorldIce; //!< Opaque ice
+	// Cel shading of opaque world geometry and models, optional
+	VkShaderModule m_pixelShaderCel = VK_NULL_HANDLE;
+	VkShaderModule m_pixelShaderCelCutout = VK_NULL_HANDLE;
+	VkShaderModule m_pixelShaderCelShadow = VK_NULL_HANDLE; //!< Samples the shadow maps
 	VkShaderModule m_pixelShaderSampleShading;
 	VkDescriptorSetLayout m_constantsSetLayout;
 	VkDescriptorSetLayout m_materialSetLayout;
@@ -863,6 +890,8 @@ private:
 	PostLayout m_gradingLayout;
 	PostLayout m_gradingBloomLayout;
 	PostLayout m_gradingSubpassLayout;
+	PostLayout m_celShadingLayout;
+	PostLayout m_celShadingBloomLayout;
 	std::map<PostPipelineKey, VkPipeline> m_postPipelines;
 	VkShaderModule m_bloomPrefilterShader;
 	VkShaderModule m_bloomPrefilterShaderMS = VK_NULL_HANDLE; //!< Reads the stencil of a multisampled scene
@@ -876,6 +905,9 @@ private:
 	VkShaderModule m_gradingArrayShader = VK_NULL_HANDLE;
 	VkShaderModule m_gradingBloomArrayShader = VK_NULL_HANDLE;
 	VkShaderModule m_gradingSubpassShader = VK_NULL_HANDLE;
+	VkShaderModule m_celShadingShader = VK_NULL_HANDLE; //!< Color grading and outlines
+	VkShaderModule m_celShadingArrayShader = VK_NULL_HANDLE;
+	VkShaderModule m_celShadingBloomArrayShader = VK_NULL_HANDLE;
 	ImageTarget m_noSceneMask; //!< Bound as the scene stencil: no pixel is excluded from the effects
 	VkImageView m_postSceneMask = VK_NULL_HANDLE; //!< The scene stencil for the next passes instead, see renderBloom()
 	VkShaderModule m_overlayVertexShader;
@@ -909,6 +941,8 @@ private:
 	ImageTarget m_bloomTargets[BloomLevels]; //!< From half (or quarter on mobile) the scene size down
 	Vec2i m_bloomSizes[BloomLevels];
 	size_t m_colorGrading; //!< Preset index, 0 = off
+	bool m_celShading = false;
+	bool m_sceneCelShading = false; //!< The scene targets were created for cel shading
 	VkShaderModule m_reliefPixelShader;
 	VkPipeline m_reliefPipeline;
 	VkBuffer m_fullRectConstants; //!< BlitConstants for vsBlit covering the whole source

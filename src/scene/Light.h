@@ -144,10 +144,21 @@ struct ColorMod {
 	Color3f ambientColor;
 	Color3f factor;
 	Color3f term;
+	float brightness = 1.f; //!< If below 1, the lit color is first limited to white without changing its hue
 	
 };
 
 void RecalcLight(EERIE_LIGHT * el);
+
+/*!
+ * Random color for lights that flicker in every frame
+ *
+ * Always the average color with cel shading: the light changes in steps there, their borders would jump around.
+ */
+Color3f randomFlickerColor();
+
+//! Random intensity or size for lights that flicker in every frame, the average with cel shading like above
+float randomFlicker(float min, float max);
 
 void EERIE_LIGHT_GlobalInit();
 void PrecalcIOLighting(const Vec3f & pos, float radius);

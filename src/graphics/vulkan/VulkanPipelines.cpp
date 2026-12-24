@@ -61,6 +61,9 @@
 #include "psWorldRelief.h"
 #include "psWorldIce.h"
 #include "psWorldReliefShadow.h"
+#include "psCel.h"
+#include "psCelCutout.h"
+#include "psCelShadow.h"
 #include "psModel.h"
 #include "psMainSampleShading.h"
 #include "vsBlit.h"
@@ -164,9 +167,12 @@ enum ShaderVariant : unsigned {
 	ShaderWorldRelief = 3,
 	ShaderModel = 4,
 	ShaderWorldReliefShadow = 5,
-	ShaderWorldIce = 6
+	ShaderWorldIce = 6,
+	ShaderCel = 7,
+	ShaderCelCutout = 8,
+	ShaderCelShadow = 9
 };
-static_assert(ShaderWorldIce < 8, "ShaderVariant must fit in the 3 bits packed by PipelineState::key()");
+static_assert(ShaderCelShadow < 16, "ShaderVariant must fit in the 4 bits packed by PipelineState::key()");
 
 struct PipelineState {
 
@@ -182,7 +188,7 @@ struct PipelineState {
 	bool depthBias = false;
 	bool wireframe = false;
 	VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-	bool premultipliedAlpha = false; //!< The VR interface layer, see setPremultipliedAlphaOutput()
+	bool premultipliedAlpha = false; //!< Alpha is the coverage: the VR interface layer, see setPremultipliedAlphaOutput()
 	bool stencilMark = false; //!< Set the scene stencil to 1: no effects there, see setSceneEffectsExcluded()
 	ShaderVariant shaderVariant = ShaderFull;
 	bool multiview = false; //!< Stereo multiview render pass (viewMask = 0b11)
@@ -219,7 +225,7 @@ struct PipelineState {
 		state.samples = VkSampleCountFlagBits((key >> 20) & 127);
 		state.premultipliedAlpha = ((key >> 27) & 1) != 0;
 		state.stencilMark = ((key >> 28) & 1) != 0;
-		state.shaderVariant = ShaderVariant(((key >> 29) & 3) | (((key >> 37) & 1) << 2));
+		state.shaderVariant = ShaderVariant(((key >> 29) & 3) | (((key >> 37) & 3) << 2));
 		state.multiview = ((key >> 31) & 1) != 0;
 		state.stereoPassMode = uint8_t((key >> 32) & 3);
 		state.foveated = ((key >> 34) & 1) != 0;
@@ -327,6 +333,10 @@ bool VulkanRenderer::createPipelineResources() {
 	m_pixelShaderWorldReliefShadow = createShaderModule(m_device, spirv_psWorldReliefShadow,
 	                                                    sizeof(spirv_psWorldReliefShadow), "psWorldReliefShadow");
 	m_pixelShaderWorldIce = createShaderModule(m_device, spirv_psWorldIce, sizeof(spirv_psWorldIce), "psWorldIce");
+	// Optional, see supportsCelShading()
+	m_pixelShaderCel = createShaderModule(m_device, spirv_psCel, sizeof(spirv_psCel), "psCel");
+	m_pixelShaderCelCutout = createShaderModule(m_device, spirv_psCelCutout, sizeof(spirv_psCelCutout), "psCelCutout");
+	m_pixelShaderCelShadow = createShaderModule(m_device, spirv_psCelShadow, sizeof(spirv_psCelShadow), "psCelShadow");
 	if(!m_vertexShaders[VertexTL] || !m_vertexShaders[VertexWorld] || !m_vertexShaders[VertexWorld3]
 	   || !m_vertexShadersSimple[VertexTL] || !m_vertexShadersSimple[VertexWorld] || !m_vertexShaderWorldRelief
 	   || !m_pixelShader || !m_pixelShaderSimple || !m_pixelShaderCutout || !m_pixelShaderWorldRelief
@@ -612,6 +622,10 @@ void VulkanRenderer::releasePipelineResources() {
 	m_pixelShaderWorldReliefShadow = VK_NULL_HANDLE;
 	vkDestroyShaderModule(m_device, m_pixelShaderWorldIce, nullptr);
 	m_pixelShaderWorldIce = VK_NULL_HANDLE;
+	for(VkShaderModule * module : { &m_pixelShaderCel, &m_pixelShaderCelCutout, &m_pixelShaderCelShadow }) {
+		vkDestroyShaderModule(m_device, *module, nullptr);
+		*module = VK_NULL_HANDLE;
+	}
 	vkDestroyShaderModule(m_device, m_pixelShaderSampleShading, nullptr);
 	m_pixelShaderSampleShading = VK_NULL_HANDLE;
 
@@ -633,14 +647,17 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 	static const char * const vertexEntries[VertexTypeCount] = { "vsTL", "vsWorld", "vsWorld3" };
 	bool simpleShader = (state.shaderVariant == ShaderSimple || state.shaderVariant == ShaderCutout);
 	arx_assert(!simpleShader || state.vertexType != VertexWorld3);
+	bool cel = (state.shaderVariant == ShaderCel || state.shaderVariant == ShaderCelCutout
+	            || state.shaderVariant == ShaderCelShadow);
 	bool worldRelief = (state.shaderVariant == ShaderWorldRelief || state.shaderVariant == ShaderWorldReliefShadow
-	                    || state.shaderVariant == ShaderWorldIce);
+	                    || state.shaderVariant == ShaderWorldIce || (cel && state.vertexType == VertexWorld));
+	bool model = (state.shaderVariant == ShaderModel || (cel && state.vertexType == VertexTL));
 	arx_assert(!worldRelief || state.vertexType == VertexWorld);
-	arx_assert(state.shaderVariant != ShaderModel || state.vertexType == VertexTL);
+	arx_assert(!model || state.vertexType == VertexTL);
 	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
 	if(worldRelief) {
 		stages[0].module = state.multiview ? m_vertexShaderWorldReliefMultiview : m_vertexShaderWorldRelief;
-	} else if(state.shaderVariant == ShaderModel) {
+	} else if(model) {
 		stages[0].module = state.multiview ? m_vertexShaderModelMultiview : m_vertexShaderModel;
 	} else if(state.multiview) {
 		stages[0].module = simpleShader ? m_vertexShadersSimpleMultiview[state.vertexType]
@@ -657,6 +674,9 @@ VkPipeline VulkanRenderer::getPipeline(uint64_t key) {
 		case ShaderModel: stages[1].module = m_pixelShaderModel; break;
 		case ShaderWorldReliefShadow: stages[1].module = m_pixelShaderWorldReliefShadow; break;
 		case ShaderWorldIce: stages[1].module = m_pixelShaderWorldIce; break;
+		case ShaderCel: stages[1].module = m_pixelShaderCel; break;
+		case ShaderCelCutout: stages[1].module = m_pixelShaderCelCutout; break;
+		case ShaderCelShadow: stages[1].module = m_pixelShaderCelShadow; break;
 		default: stages[1].module = state.sampleShading ? m_pixelShaderSampleShading : m_pixelShader; break;
 	}
 	stages[1].pName = "psMain";
@@ -879,6 +899,11 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	bool useSS = hasMSAA && m_pixelShaderSampleShading
 	             && config.video.alphaCutoutAntialiasing == int(CrispAlphaCutoutAA);
 	bool useA2C = hasMSAA && config.video.alphaCutoutAntialiasing == int(FuzzyAlphaCutoutAA);
+	if(useSS && m_celShading && m_drawingScene) {
+		// There is no cel shading per sample
+		useSS = false;
+		useA2C = true;
+	}
 
 	/* When rendering alpha cutouts with alpha blending enabled we still
 	 * need to 'discard' transparent texels, as blending might not use the src alpha!
@@ -1038,12 +1063,17 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	bool multiview = m_inScene && m_sceneMultiview;
 
 	state.premultipliedAlpha = m_premultipliedAlpha && !m_inScene;
+	if(m_inScene && m_celShading && m_sceneEffectsExcluded && m_state.isBlendEnabled()) {
+		// How much a transparent panel covers the scene, psCelShading() leaves out the outlines behind it by that
+		state.premultipliedAlpha = true;
+	}
 	state.stencilMark = stencilMark;
-	if(m_inScene && m_sceneMobileBloom && !m_sceneEffectsExcluded) {
+	if(m_inScene && usesSceneAlphaMask() && !m_sceneEffectsExcluded) {
 		/*
-		 * The scene alpha is the bloom mask, 0 for everything but the held book. A draw that masks color channels and
-		 * writes depth turns off LRZ writes on Adreno until the next clear, so only leave alpha out of the write mask
-		 * where its value is needed: blending (no LRZ writes either) and alpha to coverage (off by default on Quest).
+		 * The scene alpha is the bloom mask, 0 for everything but the held book. Cel shading marks models in it with a very
+		 * low value, see psCelShading(). A draw that masks color channels and writes depth turns off LRZ writes on Adreno
+		 * until the next clear, so only leave alpha out of the write mask where its value is needed: blending (no LRZ
+		 * writes either) and alpha to coverage (off by default on Quest).
 		 */
 		bool blending = (blendSrc != BlendOne || blendDst != BlendZero);
 		state.preserveAlpha = blending || state.alphaToCoverage;
@@ -1060,9 +1090,13 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	                               && psConstants.material[0] == 0.f
 	                               && psConstants.effect[1] == 0.f && psConstants.effect[3] == 0.f);
 	bool noSpecialEffects = (noSpecialEffectsButIce && psConstants.effect[2] == 0.f);
+	// Not for the held book: steps in the light would make it hard to read
+	bool useCel = (m_celShading && m_inScene && m_drawingScene && !m_sceneEffectsExcluded && (opaqueWorld || opaqueModel)
+	               && psConstants.stages[1][2] == 0 && psConstants.stages[2][2] == 0);
 	// Also with all other surface effects off: the blob shadows fade where the lights cast dynamic shadows
-	bool worldShadows = (noSpecialEffects && opaqueWorld && alphaTest == TestNone && prepareWorldShadows());
-	bool useSimple = (noSpecialEffects && !worldShadows
+	bool worldShadows = ((noSpecialEffects || useCel) && opaqueWorld && alphaTest == TestNone
+	                     && prepareWorldShadows());
+	bool useSimple = (noSpecialEffects && !worldShadows && !useCel
 	                  && psConstants.stages[0][3] == 0
 	                  && psConstants.specular[0] == 0.f
 	                  && !(m_pixelLighting && opaqueWorld));
@@ -1071,7 +1105,10 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	bool useWorldIce = (noSpecialEffectsButIce && psConstants.effect[2] > 0.f
 	                    && opaqueWorld && alphaTest == TestNone);
 	bool useModel = (!useSimple && noSpecialEffects && opaqueModel && alphaTest == TestNone);
-	if(useSimple) {
+	if(useCel) {
+		state.shaderVariant = worldShadows ? ShaderCelShadow : (alphaTest == TestNone) ? ShaderCel : ShaderCelCutout;
+		m_outlineProjection = m_stereoViews.empty() ? m_projection : m_stereoViews[0].projection;
+	} else if(useSimple) {
 		state.shaderVariant = (alphaTest == TestNone) ? ShaderSimple : ShaderCutout;
 	} else if(useWorldRelief) {
 		state.shaderVariant = worldShadows ? ShaderWorldReliefShadow : ShaderWorldRelief;
@@ -1387,7 +1424,7 @@ bool VulkanRenderer::prepareDraw(VertexType type, Primitive primitive) {
 	}
 
 	// Set 2 stays bound for the rest of the pass, after the others for the same reason as above
-	if(state.shaderVariant == ShaderWorldReliefShadow && !m_shadowSetBound) {
+	if(worldShadows && !m_shadowSetBound) {
 		uint32_t offset = uint32_t(m_shadowConstants.offset);
 		vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 2, 1, &m_shadowSet, 1,
 		                        &offset);
@@ -1476,6 +1513,27 @@ void VulkanRenderer::setParallaxMapping(float strength) {
 
 void VulkanRenderer::setSpecular(float strength) {
 	m_specularStrength = glm::clamp(strength, 0.f, 1.f);
+}
+
+bool VulkanRenderer::supportsCelShading() const {
+	return m_pixelShaderCel && m_pixelShaderCelCutout && m_pixelShaderCelShadow && m_celShadingShader;
+}
+
+void VulkanRenderer::setCelShading(bool enabled) {
+
+	enabled = enabled && supportsCelShading();
+	if(enabled == m_celShading) {
+		return;
+	}
+
+	bool wasEnabled = reliefMapsEnabled();
+	m_celShading = enabled;
+	updateReliefMaps(wasEnabled);
+
+	if(!m_inScene) {
+		releaseSceneTargets();
+	}
+
 }
 
 void VulkanRenderer::updateReliefMaps(bool wasEnabled) {

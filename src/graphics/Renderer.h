@@ -452,6 +452,18 @@ public:
 	//! Select the color grading preset for the 3D scene: "off", "natural", "warm" or "cinematic"
 	virtual void setColorGrading(std::string_view preset) { ARX_UNUSED(preset); }
 	
+	//! \return true if this renderer supports cel shading of the 3D scene
+	[[nodiscard]] virtual bool supportsCelShading() const { return false; }
+	
+	/*!
+	 * Enable or disable cel shading of the 3D scene, if supported: light in soft steps and ink outlines instead of the
+	 * relief and highlights of opaque surfaces. Call TextureContainer::updateCelShading() afterwards.
+	 */
+	virtual void setCelShading(bool enabled) { ARX_UNUSED(enabled); }
+	
+	//! \return true if the 3D scene is drawn with cel shading
+	[[nodiscard]] virtual bool usesCelShading() const { return false; }
+	
 	//! A light for per-pixel lighting, see ApplyTileLights()
 	struct PixelLight {
 		Vec3f position = Vec3f(0.f);

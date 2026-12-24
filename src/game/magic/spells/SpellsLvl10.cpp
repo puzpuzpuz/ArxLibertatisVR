@@ -152,7 +152,7 @@ void MassLightningStrikeSpell::Update() {
 	
 	EERIE_LIGHT * light = lightHandleGet(m_light);
 	if(light) {
-		light->intensity = Random::getf(1.3f, 2.3f);
+		light->intensity = randomFlicker(1.3f, 2.3f);
 	}
 	
 }

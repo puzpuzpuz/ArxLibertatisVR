@@ -416,7 +416,7 @@ void ManageTorch() {
 	
 	if(player.torch) {
 		
-		float rr = Random::getf();
+		float rr = randomFlicker(0.f, 1.f);
 		el->pos = player.pos;
 		#if ARX_HAVE_OPENXR
 		// VR: the torch is held in a hand, light from its flame
@@ -449,7 +449,7 @@ void ManageTorch() {
 		long count = MagicFlareCountNonFlagged();
 		
 		if(count) {
-			float rr = Random::getf();
+			float rr = randomFlicker(0.f, 1.f);
 			el->pos = player.pos;
 			el->fallstart = 140.f + float(count) * 0.333333f + rr * 5.f;
 			el->fallend = 220.f + float(count) * 0.5f + rr * 5.f;
