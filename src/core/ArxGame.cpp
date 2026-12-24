@@ -2284,7 +2284,7 @@ void ArxGame::render() {
 		#if ARX_HAVE_OPENXR
 		// The beam of the VR pointer mode selects (and shows the name), not the view through the cursor. Also with a drawn
 		// weapon, which is in the other hand.
-		if(isVRPointerModeActive() && !g_vr->isPointingAtUI()) {
+		if(isVRPointerModeSelecting()) {
 			FlyingOverIO = getVRPointerModeTarget();
 		}
 		#endif

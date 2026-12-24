@@ -106,7 +106,8 @@ struct GrabHand {
 	EntityHandle pressed;
 	float pressTime = 0.f;
 	float gripTime = 0.f; //!< Since the grip was pressed (to catch objects)
-	bool stackTaken = false; //!< Grip and trigger took a stack: the trigger is not used for anything else until released
+	//! Grip and trigger took a stack, or the trigger an item (pointer mode): the trigger does nothing else until released
+	bool stackTaken = false;
 
 	// Eating a held item at the mouth
 	float mouthTime = 0.f; //!< Since the held item reached the mouth
@@ -1043,8 +1044,9 @@ bool canGrabDirectly(VRHand handId) {
 	}
 
 	// The hand holding a drawn weapon attacks with it (fists also grab, see VRCombat)
-	bool holdsWeapon = (player.Interface & INTER_COMBATMODE) && ARX_EQUIPMENT_GetPlayerWeaponType() != WEAPON_BARE
-	                   && getVRWeaponHand() == handId;
+	bool holdsWeapon = ((player.Interface & INTER_COMBATMODE) && ARX_EQUIPMENT_GetPlayerWeaponType() != WEAPON_BARE
+	                    && getVRWeaponHand() == handId)
+	                   || isVRWeaponHeldWithGrip(handId); // Also while an inventory is open
 	if(handId == grabOffHand()) {
 		return !holdsWeapon;
 	}
@@ -1080,7 +1082,7 @@ void updateDirectGrab(VRHand handId) {
 	}
 
 	// Grip and trigger together take a whole stack. Not with a drawn weapon or fists: there they punch (see VRCombat).
-	bool takeStack = !(player.Interface & INTER_COMBATMODE) && canPointToGrab(handId)
+	bool takeStack = !(player.Interface & INTER_COMBATMODE) && canPointToGrab(handId) && !hand.stackTaken
 	                 && input.isPressed(VRButtonGrip) && input.isPressed(VRButtonTrigger)
 	                 && (input.wasPressed(VRButtonGrip) || input.wasPressed(VRButtonTrigger));
 
@@ -1171,6 +1173,7 @@ void updateDirectGrab(VRHand handId) {
 	// The trigger takes the item the beam of the pointer mode is on
 	if(pointerMode && target && input.wasPressed(VRButtonTrigger)) {
 		hand.pressed = hand.target = EntityHandle();
+		hand.stackTaken = true; // The grip following a moment later does not take what the beam is on then
 		if(!storeEntity(handId, *target, false)) {
 			g_vr->getInput().vibrate(handId, 0.1f, 0.03f); // No space, or too large to carry
 		}

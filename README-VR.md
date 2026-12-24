@@ -170,11 +170,11 @@ swings hit harder. A shield held up towards an attacker blocks part of the hit (
 Physical shield block). How you hold the weapon and put it away depends on VR settings → Weapon auto-hold:
 
 - **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts
-  it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with that hand, let go
-  first.
-- **On (default on PC):** the weapon stays in your hand without the grip. To put it away, reach over the shoulder and
-  press the grip again (letting go of it there works too, if you keep it pressed while you hold the weapon), or hold the
-  weapon over the shoulder for a moment with the blade pointing back.
+  it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with that hand (also
+  a precast one), let go first.
+- **On (default on PC):** the weapon stays in your hand without the grip. To put it away, reach over the shoulder, keep
+  the hand still until the short vibration and press the grip again (letting go of it there works too, if you keep it
+  pressed while you hold the weapon), or hold the weapon over the shoulder for a moment with the blade pointing back.
 
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
 trigger to take the string, pull back and let go.

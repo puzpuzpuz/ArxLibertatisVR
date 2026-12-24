@@ -59,11 +59,21 @@ public:
 		}
 	}
 	
+	//! Start the second function now, if it is not decided yet whether the press is a tap
+	void hold() {
+		if(m_state == Pressed) {
+			m_state = Held;
+		}
+	}
+	
 	//! The second function was used: releasing the button is no tap
 	void use() { m_used = true; }
 	
 	//! \return true in the update in which a tap ended
 	[[nodiscard]] bool wasTapped() const { return m_tapped; }
+	
+	//! \return true while the press can still become a tap or a hold
+	[[nodiscard]] bool isUndecided() const { return m_state == Pressed; }
 	
 	//! \return true while the button is held for its second function
 	[[nodiscard]] bool isHeld() const { return m_state == Held; }

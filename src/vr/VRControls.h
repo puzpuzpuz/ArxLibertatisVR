@@ -86,7 +86,8 @@ void applyVRRoomScale();
 //! \return true if the grip of a hand holds the drawn weapon (without the auto-hold setting): it does nothing else then
 [[nodiscard]] bool isVRWeaponHeldWithGrip(VRHand hand);
 
-//! \return true while a hand makes a fist, grip and trigger held together: it punches (see VRCombat)
+//! \return true while a hand makes a fist, grip and trigger held together: it punches (see VRCombat). Not if the grip
+//! holds the weapon (see isVRWeaponHeldWithGrip).
 [[nodiscard]] bool isVRFist(VRHand hand);
 
 /*!
@@ -132,6 +133,15 @@ void updateVRPointerMode(bool inGame, bool onUI);
 
 //! \return true while the beam of the pointer mode is shown at this hand
 [[nodiscard]] bool isVRPointerMode(VRHand hand);
+
+//! \return true if the grip of this hand was pressed to select with the beam, until it is released
+[[nodiscard]] bool isVRPointerModeGripUsed(VRHand hand);
+
+/*!
+ * \return true while the object under the cursor (FlyingOverIO) is what the beam of the pointer mode selects: it is
+ *         shown and the main hand does not point at an interface panel
+ */
+[[nodiscard]] bool isVRPointerModeSelecting();
 
 //! \return the hand the pointer mode uses, only valid while it is active
 [[nodiscard]] VRHand getVRPointerModeHand();

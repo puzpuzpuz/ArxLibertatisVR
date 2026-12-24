@@ -1911,8 +1911,14 @@ void ArxGame::manageEditorControls() {
 	
 	g_secondaryInventoryHud.updateInputButtons();
 	
+	bool clickOnObject = eeMouseUp1();
+	#if ARX_HAVE_OPENXR
+	// The beam of the VR pointer mode does not click: a click started before it was shown would take what it is on now
+	clickOnObject = clickOnObject && !isVRPointerModeSelecting();
+	#endif
+	
 	// Single Click On Object
-	if(   eeMouseUp1()
+	if(   clickOnObject
 	   && FlyingOverIO
 	   && !g_draggedEntity
 	) {
