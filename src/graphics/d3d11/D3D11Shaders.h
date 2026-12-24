@@ -1788,7 +1788,10 @@ PSOutput psMain(PSInput input) {
 	// The torches are very orange: with less of their color the surfaces keep their own. Dark light is cold.
 	float3 hue = lerp(float3(1, 1, 1), float3(light) / max(level, 0.001), 0.62);
 	hue *= lerp(float3(0.72, 0.9, 1.25), float3(1.03, 1, 0.94), smoothstep(0.08, 0.5, level));
-	half3_t color = combineColor(stages[0].x, half3_t(hue) * brightness, texel.rgb);
+	half3_t color = half3_t(hue) * brightness;
+	if(stages[0].z != 0) {
+		color = combineColor(stages[0].x, color, texel.rgb);
+	}
 
 	// Light around the silhouette of models
 	[branch] if(model && normalLength > 0.01) {

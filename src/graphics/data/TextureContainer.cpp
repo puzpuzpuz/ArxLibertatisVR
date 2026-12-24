@@ -126,6 +126,12 @@ TextureContainer::~TextureContainer() {
 //! Textures for cel shading have the same names as the ones they replace in this directory
 static const std::string_view celShadingDirectory = "cel_shading";
 
+static bool isCelShadingPath(const res::path & path) {
+	std::string_view str = path.string();
+	return boost::starts_with(str, celShadingDirectory) && str.size() > celShadingDirectory.size()
+	       && str[celShadingDirectory.size()] == '/';
+}
+
 /*!
  * \return the name of the variant of a texture for cel shading, or an empty path if there is none or it is not needed
  */
@@ -155,7 +161,7 @@ void TextureContainer::updateCelShading() {
 		}
 		// Not always m_texName, see ARX_PLAYER_Restore_Skin()
 		const res::path name = texture->m_loadedName;
-		bool current = boost::starts_with(texture->m_pTexture->getFileName().string(), celShadingDirectory);
+		bool current = isCelShadingPath(texture->m_pTexture->getFileName());
 		bool wanted = !findCelShadingTexture(name, texture->canUseCompressed()).empty();
 		if(current != wanted) {
 			texture->LoadFile(name);
@@ -335,7 +341,7 @@ bool TextureContainer::CreateHalo() {
 	
 	Image srcImage;
 	res::path srcPath = m_pTexture->getFileName();
-	if(boost::starts_with(srcPath.string(), celShadingDirectory) && !findImageFile(m_loadedName, srcPath)) {
+	if(isCelShadingPath(srcPath) && !findImageFile(m_loadedName, srcPath)) {
 		return false;
 	}
 	if(srcPath.ext() == ".ktx") {

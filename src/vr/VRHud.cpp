@@ -113,6 +113,9 @@ std::vector<VRBackingRing> getVRBackingRings(float radius, float pixel, float ed
 	const Color metal(206, 134, 62);
 	const Color light(238, 184, 112);
 
+	// Keep the soft edges narrower than the thinnest band so that the rings stay ordered also at low HUD scales
+	edge = std::min(edge, 0.5f * pixel);
+
 	std::vector<VRBackingRing> rings;
 	auto add = [&](float inner, float outer, Color color) {
 		rings.push_back({ radius - inner + edge, color });

@@ -14,6 +14,8 @@ Usage:
   python3 scripts/cel-shade-textures.py --format png -o out/desktop graph_dir           # Desktop
 """
 
+from __future__ import annotations
+
 import argparse
 import concurrent.futures
 import importlib.util
@@ -220,15 +222,21 @@ def extend_colors(rgb: np.ndarray, known: np.ndarray, distance: int) -> np.ndarr
     return rgb
 
 
-def cel_shade_icon(rgb: np.ndarray, line_width: float, ink_amount: float) -> np.ndarray:
+def cel_shade_icon(rgb: np.ndarray, line_width: float, ink_amount: float,
+                   alpha: np.ndarray | None = None) -> np.ndarray:
     """
-    Draw a small icon as a large one with smooth edges, a few flat tones and an ink outline. Black is transparent.
-    Returns RGBA.
+    Draw a small icon as a large one with smooth edges, a few flat tones and an ink outline. Black is transparent when
+    no alpha channel is given. Returns RGBA.
     """
     rgb = rgb.astype(np.float32) / 255
-    shape = (rgb.max(axis=2) > 0).astype(np.float32)
-    rgb, shape = fill_small_holes(rgb, shape)
-    rgb = extend_colors(rgb, (rgb.max(axis=2) > 0).astype(np.float32) * shape, 6)
+    if alpha is None:
+        shape = (rgb.max(axis=2) > 0).astype(np.float32)
+        rgb, shape = fill_small_holes(rgb, shape)
+        known = (rgb.max(axis=2) > 0).astype(np.float32) * shape
+    else:
+        shape = (alpha >= 128).astype(np.float32)
+        known = shape
+    rgb = extend_colors(rgb, known, 6)
     border = 2  # In case the icon touches the edges
     rgb = cv2.copyMakeBorder(rgb, border, border, border, border, cv2.BORDER_REPLICATE)
     shape = cv2.copyMakeBorder(shape, border, border, border, border, cv2.BORDER_CONSTANT)
@@ -302,8 +310,16 @@ def convert(rel_stem: str, src: str, inner: str, ext: str, args: argparse.Namesp
     if is_icon(rel_stem):
         # Small, and compression would blur the outlines: always .png
         out_path = out_dir / f"{rel_stem}.png"
-        rgb = np.asarray(Image.open(io.BytesIO(raw_bytes)).convert("RGB"))
-        icon = cel_shade_icon(rgb, args.line_width, args.ink)
+        im = Image.open(io.BytesIO(raw_bytes))
+        alpha = None
+        if ext != ".bmp":
+            if im.mode not in ("RGBA", "LA") and "transparency" not in im.info:
+                return 0
+            rgba = np.asarray(im.convert("RGBA"))
+            rgb, alpha = rgba[..., :3], rgba[..., 3]
+        else:
+            rgb = np.asarray(im.convert("RGB"))
+        icon = cel_shade_icon(rgb, args.line_width, args.ink, alpha)
         Image.fromarray(icon, "RGBA").save(out_path, optimize=True)
         return out_path.stat().st_size
 
@@ -357,7 +373,7 @@ def main() -> int:
     compressed = 0
     for rel_stem, (src, inner, ext) in sorted(textures.items()):
         if is_icon(rel_stem):
-            if ext != ".bmp":  # The others are not transparent and not used
+            if ext not in (".bmp", ".png"):  # The others are not transparent and not used
                 continue
         elif not rel_stem.startswith("graph/obj3d/"):
             continue

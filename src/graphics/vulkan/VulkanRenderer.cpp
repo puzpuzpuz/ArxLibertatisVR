@@ -1632,6 +1632,7 @@ void VulkanRenderer::beginScene() {
 
 	m_inScene = true;
 	m_scenePassStarted = false;
+	m_outlineProjection = m_stereoViews.empty() ? m_projection : m_stereoViews[0].projection;
 	// No pixels without effects yet (see setSceneEffectsExcluded)
 	m_pendingClear[TargetScene].stencil = true;
 	m_pendingClear[TargetScene].stencilValue = 0;
@@ -2116,7 +2117,7 @@ void VulkanRenderer::beginRendering() {
 		if(m_inScene && usesSceneAlphaMask()) {
 			color.clearValue.color.float32[3] = 0.f;
 		}
-	} else if(m_inScene && m_sceneMobileBloom) {
+	} else if(m_inScene && usesSceneAlphaMask()) {
 		color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		color.clearValue.color = { { 0.f, 0.f, 0.f, 0.f } };
 	} else if(colorTransient || colorOldLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
