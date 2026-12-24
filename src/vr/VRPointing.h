@@ -32,7 +32,8 @@ namespace vr {
  * A button with two functions: a tap (reported when it is released) and holding it
  *
  * Without the second function (see update) a press passes through at once, like a button with only one. A press a bit
- * too long for a tap is still one if the second function was not used, so that slow presses are not lost.
+ * too long for a tap is still one if the second function was not used, so that slow presses are not lost. One of any
+ * length is, if the second function never showed (see show): otherwise it would do nothing.
  */
 class TapOrHoldButton {
 	
@@ -45,11 +46,12 @@ public:
 	void update(bool pressed, bool holdable, float dt) {
 		m_tapped = false;
 		if(!pressed) {
-			m_tapped = (m_state == Pressed) || (m_state == Held && !m_used && m_time < TapTime);
+			m_tapped = (m_state == Pressed) || (m_state == Held && !m_used && (!m_shown || m_time < TapTime));
 			m_state = Released;
 		} else if(m_state == Released) {
 			m_state = holdable ? Pressed : PassedThrough;
 			m_time = 0.f;
+			m_shown = false;
 			m_used = false;
 		} else {
 			m_time += dt;
@@ -65,6 +67,9 @@ public:
 			m_state = Held;
 		}
 	}
+	
+	//! The user can see the second function, it may not be possible yet while the button is held
+	void show() { m_shown = true; }
 	
 	//! The second function was used: releasing the button is no tap
 	void use() { m_used = true; }
@@ -87,6 +92,7 @@ private:
 	State m_state = Released;
 	float m_time = 0.f;
 	bool m_tapped = false;
+	bool m_shown = false;
 	bool m_used = false;
 	
 };

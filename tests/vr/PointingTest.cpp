@@ -22,14 +22,17 @@ struct Press {
 	int passed = 0;
 };
 
-//! Press the button for a time, then release it. Holding has a function until the given time.
-Press press(vr::TapOrHoldButton & button, float seconds, int hz, float holdableUntil = 1000.f) {
+//! Press the button for a time, then release it. Holding has a function until the given time and shows if it can.
+Press press(vr::TapOrHoldButton & button, float seconds, int hz, float holdableUntil = 1000.f, bool shows = true) {
 	Press result;
 	int frames = int(seconds * float(hz));
 	for(int frame = 0; frame < frames + 3; frame++) {
 		button.update(frame < frames, float(frame) / float(hz) < holdableUntil, 1.f / float(hz));
 		result.taps += button.wasTapped();
 		result.held += button.isHeld();
+		if(button.isHeld() && shows) {
+			button.show();
+		}
 		result.passed += button.isPassedThrough();
 	}
 	return result;
@@ -57,6 +60,10 @@ int main() {
 		check(std::abs(float(hold.held) / float(hz) - 0.8f) < 0.05f, "held after the hold time until released");
 		Press slow = press(button, 0.3f, hz);
 		check(slow.taps == 1 && slow.held > 0, "a slow press is a tap too");
+		Press hidden = press(button, 1.f, hz, 1000.f, false);
+		check(hidden.taps == 1 && hidden.held > 0, "holding is a tap if the second function never showed");
+		Press shown = press(button, 1.f, hz);
+		check(shown.taps == 0, "no tap again once it shows");
 		for(int frame = 0; frame < hz * 3 / 10; frame++) {
 			button.update(true, true, 1.f / float(hz));
 		}

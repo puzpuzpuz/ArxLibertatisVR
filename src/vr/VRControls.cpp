@@ -128,8 +128,10 @@ struct PointerMode {
 	VRHand hand = VRHandRight;
 	EntityHandle target;
 	glm::quat orientation = glm::quat(1.f, 0.f, 0.f, 0.f); //!< Of the beam, steadied, in the tracking space
-	bool triggerUsed = false; //!< The trigger selected something: nothing else until it is released
-	bool gripUsed = false; //!< The same for the grip
+	//! The trigger of the off hand was pressed while the beam was shown, at either hand: it does not press the use action
+	//! until it is released, which would use the item the beam is on (e.g. eat it)
+	bool offTriggerUsed = false;
+	bool gripUsed = false; //!< The grip selected something: it does nothing else until it is released
 };
 PointerMode g_pointerMode;
 
@@ -273,9 +275,10 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	const float NearDistance = 20.f;    // cm from the place...
 	const float NearTime = 0.45f;       // ...for this long (s) before it sheathes...
 	const float Reach = 5.f;            // cm around the place it sheathes too...
-	const float ReachNearTime = 0.6f;   // ...after this long (s) near it
+	const float ReachTime = 0.6f;       // ...after this long (s) there: seated, the hand in front is near all the time
 	const float RestSpeed = 60.f;       // cm/s: slower the hand rests, a backswing only turns around here
 	static float s_nearTime = 0.f;
+	static float s_reachTime = 0.f;
 	static float s_restTime = 0.f;
 	static float s_speed = 0.f;
 	static Vec3f s_previousOffset(0.f);
@@ -292,7 +295,7 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	VRHand second = (hand == VRHandLeft) ? VRHandRight : VRHandLeft;
 	if(!getSheathOffset(hand, sheath) || getVRWeaponHandleOffset(second, handle)
 	   || !getControllerFromHeadset(hand, offset)) {
-		s_nearTime = s_restTime = 0.f;
+		s_nearTime = s_reachTime = s_restTime = 0.f;
 		return false;
 	}
 	if(dt > 0.f) {
@@ -308,6 +311,7 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	                                   outside(offset.z, UpMin, UpMax)));
 	zoneDistance = distance;
 	s_nearTime = (distance < NearDistance) ? s_nearTime + dt : 0.f;
+	s_reachTime = (distance <= Reach) ? s_reachTime + dt : 0.f;
 	s_restTime = (distance < NearDistance && s_speed < RestSpeed) ? s_restTime + dt : 0.f;
 	restTime = s_restTime;
 
@@ -320,8 +324,8 @@ bool isAtSheathToSheathe(VRHand hand, float & zoneDistance, float & restTime) {
 	float bladeForward = glm::dot(blade, angleToVectorXZ(player.angle.getYaw()));
 	float bladeUp = -blade.y;
 
-	bool longEnough = s_nearTime >= ((distance <= 0.f) ? NearTime : ReachNearTime);
-	return distance <= Reach && longEnough && bladeForward <= MaxBladeForward && bladeUp <= MaxBladeUp;
+	bool longEnough = (distance <= 0.f && s_nearTime >= NearTime) || s_reachTime >= ReachTime;
+	return longEnough && bladeForward <= MaxBladeForward && bladeUp <= MaxBladeUp;
 }
 
 //! Yaw of an OpenXR orientation in degrees, positive turns left like the Arx convention
@@ -946,7 +950,8 @@ void updateVRControls() {
 	bool weaponGripHeld = input.getHand(g_weaponHand).isPressed(VRButtonGrip);
 	g_weaponGripReleasedTime = weaponGripHeld ? 0.f : g_weaponGripReleasedTime + g_vr->getFrameDuration();
 	if(g_vr->isBookInHand()) {
-		// Both hands are for the book (the weapon was put away when it opened, see stowVRHeldItems)
+		// Both hands are for the book: the weapon is put away when it opens (see stowVRHeldItems), or by letting go of it
+		updateWeaponGrip(weaponDrawn);
 	} else if(!weaponDrawn) {
 		updateWeaponGrip(weaponDrawn);
 		g_sheatheArmed = false;
@@ -1024,7 +1029,13 @@ void updateVRControls() {
 	}
 	if(g_stowWeapon && g_weaponToggleFrames == 0) {
 		g_stowWeapon = false;
-		toggleWeapon = (player.Interface & INTER_COMBATMODE) && ARX_EQUIPMENT_GetPlayerWeaponType() != WEAPON_BARE;
+		if(ARX_EQUIPMENT_GetPlayerWeaponType() != WEAPON_BARE) {
+			if(player.Interface & INTER_COMBATMODE) {
+				toggleWeapon = true;
+			} else if((g_combatSuspended || g_weaponKeptForMagic) && entities.player()) {
+				putKeptWeaponAway(); // The weapon key would draw it instead
+			}
+		}
 	}
 	if(toggleWeapon && g_weaponToggleFrames == 0) {
 		g_weaponToggleFrames = 3;
@@ -1061,7 +1072,7 @@ void updateVRControls() {
 	// In the world the off trigger opens the potion wheel instead (see updateItemWheel)
 	press(CONTROLS_CUST_USE, (off.isPressed(VRButtonTrigger) && !isVROffHandGrabbing() && !isVRFist(offHand())
 	                          && !g_wheelOpen && !isVRArcheryActive() && !g_vr->isBookInHand()
-	                          && !(g_pointerMode.triggerUsed && g_pointerMode.hand == offHand())
+	                          && !g_pointerMode.offTriggerUsed
 	                          && (g_vr->isPointingAtUI() || !isVRHandOnItem(offHand())))
 	                         || g_vr->isUseTapPressed());
 	// While holding an object the trigger stores it instead (see VRGrab)
@@ -1543,6 +1554,13 @@ bool isSelectable(const Entity & entity, const Vec3f & point) {
 	return !entity.inventory || SecondaryInventoryHud::isInReach(entity);
 }
 
+//! \return true if another object is in front of an item, e.g. a closed door (walls are checked in getAimOffset)
+bool isHiddenByObject(const Entity & item, const Vec3f & center, const Vec3f & origin) {
+	const float Margin = 5.f; // cm, items can lie a little inside of what holds them
+	EntityRaycastResult hit = raycastEntities(origin, center, POLY_TRANS, RaycastIgnorePlayer);
+	return hit && hit.entity != &item && !closerThan(hit.pos, center, Margin);
+}
+
 /*!
  * The object the beam of the pointer mode selects: what it hits, as the user sees where it points. Only a little help
  * for small objects, which are hard to hit exactly, preferring items to what they lie on (a chest).
@@ -1593,6 +1611,9 @@ Entity * findPointerModeTarget(const Vec3f & start, const Vec3f & direction, con
 		if(glm::dot(center - origin, direction) > length + Behind) {
 			continue; // Behind another object, e.g. a door
 		}
+		if((entity.ioflags & IO_ITEM) && isHiddenByObject(entity, center, origin)) {
+			continue; // Just behind it
+		}
 		best = &entity;
 		bestScore = offset / keep;
 		bestCenter = center;
@@ -1631,8 +1652,8 @@ void updateVRPointerMode(bool inGame, bool onUI) {
 	
 	const bool wasHeld = mode.button.isHeld();
 	mode.button.update(input.getHand(offHand()).isPressed(VRButtonPrimary), usable, dt);
-	if(!input.getHand(mode.hand).isPressed(VRButtonTrigger)) {
-		mode.triggerUsed = false;
+	if(!input.getHand(offHand()).isPressed(VRButtonTrigger)) {
+		mode.offTriggerUsed = false;
 	}
 	if(!input.getHand(mode.hand).isPressed(VRButtonGrip)) {
 		mode.gripUsed = false;
@@ -1667,8 +1688,11 @@ void updateVRPointerMode(bool inGame, bool onUI) {
 		return;
 	}
 	mode.active = true;
+	mode.button.show();
+	if(input.getHand(offHand()).wasPressed(VRButtonTrigger)) {
+		mode.offTriggerUsed = true;
+	}
 	if(input.getHand(mode.hand).wasPressed(VRButtonTrigger)) {
-		mode.triggerUsed = true;
 		mode.button.use();
 	}
 	if(input.getHand(mode.hand).wasPressed(VRButtonGrip)) {
