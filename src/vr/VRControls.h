@@ -136,6 +136,12 @@ void updateVRPointerMode(bool inGame, bool onUI);
 //! \return the object selected with the pointer mode, nullptr if there is none or the mode is not active
 [[nodiscard]] class Entity * getVRPointerModeTarget();
 
+/*!
+ * \return how far from the player the pointer mode selects an object in cm, like the game's clicks (see InterClick):
+ *         further with the Telekinesis spell, but not for characters
+ */
+[[nodiscard]] float getVRPointerModeReach(const class Entity & entity);
+
 //! The spell drawn is stored instead of cast (the grip held in the magic mode): \ref g_precastSpellHook
 bool isVRPrecastRequested();
 

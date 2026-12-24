@@ -370,14 +370,14 @@ InputKeyId getActionKey(ControlAction action) {
 	return -1;
 }
 
+const float PickRange = 360.f; // cm, the pick range of the game
+
 /*!
  * \return how far an interactive object is from a ray (offset / distance along the ray), or a negative value if it is
- *         farther than maxAngle (tangent) or minRadius (cm), out of reach or behind a wall
+ *         farther than maxAngle (tangent) or minRadius (cm), out of reach (range, cm) or behind a wall
  */
 float getAimOffset(const Entity & entity, const Vec3f & origin, const Vec3f & direction, float maxAngle,
-                   float minRadius) {
-	
-	const float Range = 360.f; // cm, the pick range of the game
+                   float minRadius, float range = PickRange) {
 	
 	if(&entity == entities.player() || entity.show != SHOW_FLAG_IN_SCENE || !entity.obj
 	   || !(entity.gameFlags & GFLAG_INTERACTIVITY) || !(entity.gameFlags & GFLAG_ISINTREATZONE)
@@ -389,7 +389,7 @@ float getAimOffset(const Entity & entity, const Vec3f & origin, const Vec3f & di
 	Vec3f center = (bbox.min.x <= bbox.max.x) ? (bbox.min + bbox.max) * 0.5f : entity.pos;
 	Vec3f toCenter = center - origin;
 	float along = glm::dot(toCenter, direction);
-	if(along < 5.f || along > Range) {
+	if(along < 5.f || along > range) {
 		return -1.f;
 	}
 	float offset = glm::length(toCenter - direction * along);
@@ -1466,15 +1466,13 @@ bool canUsePointerMode() {
  */
 bool isSelectable(const Entity & entity, const Vec3f & point) {
 	
-	const float Reach = 360.f; // cm
-	
 	if(&entity == entities.player() || !(entity.gameFlags & GFLAG_INTERACTIVITY)) {
 		return false;
 	}
 	if(entity.ioflags & IO_ITEM) {
 		return canVRGrab(entity);
 	}
-	if(!(entity.ioflags & (IO_FIX | IO_NPC)) || !closerThan(player.pos, point, Reach)) {
+	if(!(entity.ioflags & (IO_FIX | IO_NPC)) || !closerThan(player.pos, point, getVRPointerModeReach(entity))) {
 		return false;
 	}
 	// No talking with a drawn weapon, like the grip (see VRSystem::getGripTarget)
@@ -1522,7 +1520,8 @@ Entity * findPointerModeTarget(const Vec3f & start, const Vec3f & direction, con
 			continue;
 		}
 		float keep = (&entity == previous) ? (direct ? 1.3f : 2.f) : 1.f;
-		float offset = getAimOffset(entity, origin, direction, MaxAngle * keep, MinRadius * keep);
+		float offset = getAimOffset(entity, origin, direction, MaxAngle * keep, MinRadius * keep,
+		                            getVRPointerModeReach(entity));
 		if(offset < 0.f || (best && offset / keep >= bestScore)) {
 			continue;
 		}
@@ -1625,6 +1624,11 @@ VRHand getVRPointerModeHand() {
 
 Entity * getVRPointerModeTarget() {
 	return isVRPointerModeActive() ? entities.get(g_pointerMode.target) : nullptr;
+}
+
+float getVRPointerModeReach(const Entity & entity) {
+	const float TelekinesisRange = 850.f; // cm
+	return (player.m_telekinesis && !(entity.ioflags & IO_NPC)) ? TelekinesisRange : PickRange;
 }
 
 bool isVRPrecastRequested() {

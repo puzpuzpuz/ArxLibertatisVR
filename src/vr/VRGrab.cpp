@@ -617,7 +617,9 @@ bool storeEntity(VRHand handId, Entity & entity, bool dragged) {
 	return true;
 }
 
-bool canGrab(const Entity & entity, bool secondHand = false);
+const float GrabRange = 360.f; // cm from the player, the pick range of the game
+
+bool canGrab(const Entity & entity, bool secondHand = false, float range = GrabRange);
 
 /*!
  * Put an item into the player inventory with the same items lying with it, like the game's shift click takes
@@ -631,7 +633,7 @@ void storeStack(VRHand handId, Entity & item) {
 	if(item.obj && (item.ioflags & IO_ITEM) && item._itemdata->playerstacksize > 1) {
 		const Vec3f center = item.pos + getEntityCenterOffset(item);
 		for(Entity & other : entities) {
-			if(&other != &item && canGrab(other) && canStore(other) && IsSameObject(&item, &other)
+			if(&other != &item && canVRGrab(other) && canStore(other) && IsSameObject(&item, &other)
 			   && closerThan(center, other.pos + getEntityCenterOffset(other), StackDistance)) {
 				others.push_back(other.index());
 			}
@@ -774,7 +776,10 @@ void updateGrab(VRHand handId, Entity & entity, bool release, bool store, bool d
 			// Arrive with the grasp point of the object in the hand, in an arc (up is -y)
 			Vec3f target = hand.position - getGraspOffset(hand, entity);
 			Vec3f position = glm::mix(hand.flightStart, target, t);
-			position.y -= glm::distance(hand.flightStart, target) * 0.3f * 4.f * t * (1.f - t);
+			// Not higher from further away (Telekinesis), or it flies through the ceiling
+			const float MaxArcHeight = 120.f; // cm
+			float height = std::min(glm::distance(hand.flightStart, target) * 0.3f, MaxArcHeight);
+			position.y -= height * 4.f * t * (1.f - t);
 			Vec3f previous = entity.pos;
 			ARX_INTERACTIVE_Teleport(&entity, position, true);
 			if(release) {
@@ -830,8 +835,9 @@ void updateGrab(VRHand handId, Entity & entity, bool release, bool store, bool d
  * \return true if a hand may grab an entity directly
  *
  * \param secondHand Also if the other hand holds it: touching it grabs it with both hands
+ * \param range      How far from the player it may be, in cm
  */
-bool canGrab(const Entity & entity, bool secondHand) {
+bool canGrab(const Entity & entity, bool secondHand, float range) {
 	for(const GrabHand & hand : g_hands) {
 		if(hand.state != GrabNone && hand.entity == entity.index()
 		   && !(secondHand && hand.state == GrabHeld && hand.direct && !hand.secondary)) {
@@ -840,7 +846,7 @@ bool canGrab(const Entity & entity, bool secondHand) {
 	}
 	return (entity.ioflags & IO_ITEM) && entity.show == SHOW_FLAG_IN_SCENE && entity.obj
 	       && (entity.gameFlags & GFLAG_INTERACTIVITY) && &entity != g_draggedEntity
-	       && closerThan(player.pos, entity.pos, 360.f);
+	       && closerThan(player.pos, entity.pos, range);
 }
 
 //! The grabbable object closest to the hand and the distance from the hand to the box around its model
@@ -1128,7 +1134,7 @@ void updateDirectGrab(VRHand handId) {
 	bool touching = (target != nullptr);
 	if(pointerMode) {
 		target = getVRPointerModeTarget();
-		if(target && !canGrab(*target)) {
+		if(target && !canVRGrab(*target)) {
 			target = nullptr;
 		}
 	} else if(!target && canPointToGrab(handId)) {
@@ -1150,7 +1156,7 @@ void updateDirectGrab(VRHand handId) {
 	if(takeStack) {
 		// The grip may have been pressed just before the trigger on an item pointed at
 		Entity * item = entities.get(hand.pressed);
-		item = (item && canGrab(*item)) ? item : target;
+		item = (item && canVRGrab(*item)) ? item : target;
 		if(item && isHeldByOneHand(*item)) {
 			item = nullptr; // Not out of the other hand
 		}
@@ -1197,7 +1203,7 @@ void updateDirectGrab(VRHand handId) {
 		hand.pressTime = 0.f;
 	}
 	Entity * pressed = entities.get(hand.pressed);
-	if(!pressed || !canGrab(*pressed)) {
+	if(!pressed || !canVRGrab(*pressed)) { // Its distance was checked when the grip was pressed
 		hand.pressed = EntityHandle();
 		return;
 	}
@@ -1328,7 +1334,7 @@ bool isVRHeldEntity(const Entity & entity) {
 }
 
 bool canVRGrab(const Entity & entity) {
-	return canGrab(entity);
+	return canGrab(entity, false, getVRPointerModeReach(entity));
 }
 
 bool isVRGrabTarget(const Entity & entity) {

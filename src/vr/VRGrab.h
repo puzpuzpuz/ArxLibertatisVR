@@ -59,7 +59,10 @@ bool updateVRDraggedEntity(Entity & entity);
  */
 void updateVRHandGrabs();
 
-//! \return true if an entity is an item in reach that a hand may grab or take, not held by a hand already
+/*!
+ * \return true if an entity is an item that a hand may grab or take, not held by a hand already and in reach of the
+ *         pointer mode (see getVRPointerModeReach)
+ */
 [[nodiscard]] bool canVRGrab(const Entity & entity);
 
 //! \return true if a hand points at an entity to grab it (to highlight it)

@@ -161,9 +161,9 @@ The right hand is the main hand (Options → VR settings → Main hand switches 
 **Pointing at objects.** Hold X to show a beam from your right hand, or from the left one while the right hand holds a
 weapon. The object it selects is highlighted and its name is shown. The trigger takes an item or activates anything else
 (doors, levers, containers, talking), so you can pick up several items one after the other. The grip works as without
-the beam: a short press takes, holding it grabs. While X is held the trigger does not start magic. A short press of X
-still opens the inventory, when you let go of it. Options → VR settings → Hold the inventory button to point turns this
-off.
+the beam: a short press takes, holding it grabs. The beam reaches 3.6 m, or 8.5 m with the Telekinesis spell (not for
+characters), like in the original game. While X is held the trigger does not start magic. A short press of X still opens
+the inventory, when you let go of it. Options → VR settings → Hold the inventory button to point turns this off.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Do the same to put it away
 (letting go of the grip there works too, if you keep it pressed while you hold the weapon), or hold the weapon over the
