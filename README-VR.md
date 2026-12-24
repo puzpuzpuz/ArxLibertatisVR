@@ -7,6 +7,9 @@ notes in your hands.
 
 This is an early release (0.1.0). Expect rough edges, and please report problems.
 
+The requirements, the installation and the troubleshooting below are for PC VR on Windows. To play on a Quest without a PC,
+see [Installation on Quest](README.md#installation-on-quest). The rest applies to both.
+
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
@@ -89,24 +92,24 @@ More settings are in the `[vr]` section of `cfg.ini`. The OpenXR runtime is chos
 ## Cel shading
 
 Options → Video → Cel shading (`cel_shading=true` in the `[video]` section of `cfg.ini`) draws the game like a comic: light
-in a few steps, ink outlines, slightly darker characters and torches that do not flicker. It is off by default and needs
-the Vulkan renderer (`renderer=Vulkan`), as on Quest.
+in a few steps, ink outlines, slightly darker characters and torches that do not flicker. It is on by default on Quest. On
+the desktop it is off by default and needs the Vulkan renderer (`renderer=Vulkan`).
 
 The gauges, the bags and the containers are drawn in the same style, and in VR the inventory and the icons at the hands
 are shown with more detail. These images come with the game, `scripts/draw-cel-shading-hud.py` draws them.
 
 The flat colors and ink lines on the surfaces and on the icons of items, spells and runes are part of the textures. They
-are not included, make them from the textures of the game or of a texture pack with a script. It needs Python with
-Pillow, numpy and OpenCV (`opencv-python-headless`), and [astcenc](https://github.com/ARM-software/astc-encoder) for
-Quest:
+are not included, make them from the textures of the game or of a texture pack with a script. For Quest, see
+[Installation on Quest](README.md#installation-on-quest). For the desktop the script needs Python with Pillow, numpy and
+OpenCV (`opencv-python-headless`):
 
 ```
-python3 scripts/cel-shade-textures.py --format ktx -o out <directory or .zip with graph>
+python3 scripts/cel-shade-textures.py --format png -o out <directory or .zip with graph>
 ```
 
-Use `--format png` for the desktop. Then copy `out/cel_shading` into the data directory of the game, next to `graph`. The
-original textures stay as they are and are used again when the option is off. Without the new textures only the light, the
-colors, the outlines and the frames of the interface change.
+Then copy `out/cel_shading` into the data directory of the game, next to `graph`. The original textures stay as they are and
+are used again when the option is off. Without the new textures only the light, the colors, the outlines and the frames of
+the interface change.
 
 ## Known issues
 

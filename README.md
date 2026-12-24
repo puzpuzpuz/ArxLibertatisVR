@@ -13,16 +13,130 @@ The source code is available under the GPLv3+ license with some additional terms
 
 ## Arx Libertatis VR
 
-This fork adds virtual reality support, built on OpenXR: your body follows the headset and controllers, you swing your
-weapon to fight, hold up your shield to block, draw the runes in the air with your hand, and read the book and notes in
-your hands. Physics is simulated with [Jolt Physics](https://github.com/jrouwe/JoltPhysics): ragdolls, items pushed by
-the hands and weapons, and limbs cut off where the blade cuts.
+[ArxLibertatisVR](https://github.com/cmpayc/ArxLibertatisVR) adds virtual reality support, built on OpenXR: your body
+follows the headset and controllers, you swing your weapon to fight, hold up your shield to block, draw the runes in the
+air with your hand, and read the book and notes in your hands. Physics is simulated with
+[Jolt Physics](https://github.com/jrouwe/JoltPhysics): ragdolls, items pushed by the hands and weapons, and limbs cut
+off where the blade cuts.
 
-* Download: [Releases](https://github.com/cmpayc/ArxLibertatisVR/releases) (Windows, 64-bit)
-* Needs a PC VR headset with SteamVR or the Meta Quest PC app (Quest Link), and the Arx Fatalis game data
-* Installation, controls, settings and known issues: [README-VR.md](README-VR.md)
+This fork of it is about playing on a Meta Quest, without a PC. Its goals are:
 
-The VR code is in `src/vr/` and is built with the `USE_OPENXR` CMake option (on by default, Windows only).
+* **A smooth game**: a steady 72 fps on Quest 3, with a renderer made for the GPU of the headset.
+* **Better visuals on Quest**: dynamic shadows, normal maps, HD textures in a format the headset can use directly, and
+  [cel shading](#cel-shading).
+* **A better user interface and experience in VR**, such as a HUD that is sharp in the headset.
+
+To play:
+
+* **Quest, standalone:** see [Installation on Quest](#installation-on-quest).
+* **PC VR** (SteamVR or Quest Link): use the [Windows releases](https://github.com/cmpayc/ArxLibertatisVR/releases) of
+  the original project.
+* **Controls, settings and known issues** of both: [README-VR.md](README-VR.md)
+
+The VR code is in `src/vr/` and is built with the `USE_OPENXR` CMake option (on by default, Windows and Android only).
+
+### Cel shading
+
+The Quest version draws the game like a comic by default: light in a few steps, flat colors, ink outlines and a HUD in that
+style. Left without it, right with it, taken on a Quest 3:
+
+![A guard next to a torch, without and with cel shading](https://github.com/user-attachments/assets/545d29a8-32b9-473b-ac40-2bc85dce8f1b)
+
+![Two goblins in the dungeon, without and with cel shading](https://github.com/user-attachments/assets/59d11e05-8059-4042-86d9-241b166d996d)
+
+To get the flat colors and ink lines on the surfaces, make the
+[textures for it](#4-make-the-cel-shading-textures-recommended). Without them only the light, the colors, the outlines and
+the frames of the HUD change.
+
+You can turn it off in Options → Video → Cel shading, also while playing. It takes 0.5 to 1.9 ms more GPU time per frame
+on a Quest 3, so also try that if the game does not run smoothly.
+
+### Installation on Quest
+
+You need:
+
+* A Quest 3, 3S or Pro. This fork is tested on a Quest 3.
+* The game data of **Arx Fatalis** (Steam, GOG or CD), or the free demo, see <https://arx.vg/data>. It is not included.
+* [Developer mode](https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/) turned on for
+  the headset, and [adb](https://developer.android.com/tools/releases/platform-tools) or
+  [SideQuest](https://sidequestvr.com/) on your computer.
+
+#### 1. Install the game
+
+Download the `.apk` from the [releases of this fork](https://github.com/puzpuzpuz/ArxLibertatisVR/releases) and install
+it with SideQuest or adb:
+
+    $ adb install -r ArxLibertatisVR-*.apk
+
+The `.apk` of the original project does not have the changes of this fork, and it cannot load the `.ktx` textures made
+below. If it is installed, adb reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`: uninstall it first with
+`adb uninstall org.arxlibertatis.vr`. Your game data, settings and saved games in `/sdcard/ArxLibertatis` are kept.
+
+#### 2. Copy the game data
+
+Copy all `.pak` files and the `misc` and `Graph` directories of Arx Fatalis to `/sdcard/ArxLibertatis` on the headset.
+With adb, in the directory of Arx Fatalis:
+
+    $ adb shell mkdir -p /sdcard/ArxLibertatis
+    $ adb push *.pak misc Graph /sdcard/ArxLibertatis/
+
+Then start the game on the headset, allow access to all files when it asks, and start it again. It is playable now, the
+next steps make it look better.
+
+#### 3. Convert the HD textures (recommended)
+
+Download these two packs, you don't need to unpack them. Together they replace 2,433 of the 2,474 textures of the game:
+
+| Pack | Contents |
+|---|---|
+| [HD Texture Pack 2026 by Felldude](https://www.nexusmods.com/arxfatalis/mods/25) (Nexus Mods) | 1,551 HD textures |
+| [`arx_enhanced.zip`](https://drive.google.com/file/d/1g-j7mMZLzz4LUTnKdDyhEPCjlMqkPXKC/view?usp=sharing) (Google Drive) | 1,051 HD textures, mostly others, and 45 more detailed models |
+
+The scripts in this repository convert the packs to ASTC, a compressed format that the GPU of the headset uses directly.
+The textures then take about a quarter of the graphics memory, and the game runs faster. The scripts run on your
+computer and need:
+
+* Python 3.10+ with some packages: `pip install pillow numpy opencv-python-headless` (in a
+  [virtual environment](https://docs.python.org/3/library/venv.html) if pip refuses to install them)
+* [astcenc](https://github.com/ARM-software/astc-encoder/releases), either in the `PATH` or with
+  `--astcenc /path/to/astcenc` added to the commands below
+
+Clone or download this repository, and run in its directory:
+
+    $ python3 scripts/optimize-quest3-textures.py -o quest ArxHDTexture2026.zip arx_enhanced.zip
+
+Use the names of the files you downloaded and keep the order, later packs replace the textures of earlier ones. The
+results are in `quest/graph` and `quest/game`, about 1.3 GB. This took 3.5 minutes on a PC with 24 threads.
+
+#### 4. Make the cel shading textures (recommended)
+
+This script draws flat colors and ink lines into the textures, and also the icons of items, spells and runes. The icons
+are not in the HD packs, so first unpack the ones of the game with `arxunpak`, which comes with
+[Arx Libertatis](https://arx-libertatis.org/):
+
+    $ arxunpak -o unpacked "/path/to/Arx Fatalis/data.pak" "/path/to/Arx Fatalis/data2.pak"
+    $ python3 scripts/cel-shade-textures.py --format ktx -o quest unpacked ArxHDTexture2026.zip arx_enhanced.zip
+
+Leave out the packs if you don't use them. The results are in `quest/cel_shading`, about 1.3 GB. This took 10 minutes on
+the same PC. The game only uses these textures while cel shading is on. `--line-width` and `--ink` change the lines,
+`--help` lists all options.
+
+#### 5. Copy the textures to the headset
+
+    $ adb push quest/graph quest/game quest/cel_shading /sdcard/ArxLibertatis/
+
+Restart the game. To go back to the original textures, delete the `.ktx` files in `Graph` and the `game` and
+`cel_shading` directories on the headset.
+
+The converted textures are made from the artwork of the game and of the packs: they are for your own use, don't share
+them without the permission of their authors.
+
+#### Updating and troubleshooting
+
+* Settings (`cfg.ini`), saved games (`save`) and the log (`arx.log`) are also in `/sdcard/ArxLibertatis`. They stay when
+  you update or uninstall the game.
+* New defaults don't change the settings you already have. If you played a version where cel shading was off by default,
+  turn it on in Options → Video → Cel shading.
 
 ## Contact
 
