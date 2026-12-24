@@ -609,8 +609,10 @@ private:
 		bool secondSource = false; //!< The pixel shader reads a second sampled image (t1)
 		bool outlineDepth = false; //!< The pixel shader reads the scene depth (t2, s1), see useOutlineDepth()
 	};
-	//! Vertex shader, pixel shader, target format, render pass (VK_NULL_HANDLE for dynamic), subpass, additive, overlay
-	typedef std::tuple<VkShaderModule, VkShaderModule, VkFormat, VkRenderPass, uint32_t, bool, bool> PostPipelineKey;
+	//! Vertex shader, pixel shader, target format, render pass (VK_NULL_HANDLE for dynamic), subpass, additive, overlay,
+	//! preserve the alpha of the target
+	typedef std::tuple<VkShaderModule, VkShaderModule, VkFormat, VkRenderPass, uint32_t, bool, bool, bool>
+		PostPipelineKey;
 
 	//! A part of a full-screen pass: one eye of the stereo scene, or everything
 	struct PostRegion {

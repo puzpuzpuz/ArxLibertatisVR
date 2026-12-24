@@ -436,7 +436,10 @@ VkPipeline VulkanRenderer::getPostPipeline(VkShaderModule pixelShader, const cha
 	VkShaderModule vsModule = vertexShader ? vertexShader : (overlay ? m_overlayVertexShader : m_blitVertexShader);
 	const char * vsEntry = vertexEntry ? vertexEntry : (overlay ? "vsOverlay" : "vsBlit");
 
-	PostPipelineKey key(vsModule, pixelShader, format, renderPass, subpass, additive, overlay);
+	// Cel shading needs the scene alpha after the bloom is added, see psCelShading()
+	bool preserveAlpha = (m_celShading && additive && pixelShader == m_bloomCompositeShader);
+
+	PostPipelineKey key(vsModule, pixelShader, format, renderPass, subpass, additive, overlay, preserveAlpha);
 	auto it = m_postPipelines.find(key);
 	if(it != m_postPipelines.end()) {
 		return it->second;
@@ -492,7 +495,7 @@ VkPipeline VulkanRenderer::getPostPipeline(VkShaderModule pixelShader, const cha
 	blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = destination;
 	blend.colorBlendOp = blend.alphaBlendOp = VK_BLEND_OP_ADD;
 	blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT
-	                       | VK_COLOR_COMPONENT_A_BIT;
+	                       | (preserveAlpha ? 0 : VK_COLOR_COMPONENT_A_BIT);
 	VkPipelineColorBlendStateCreateInfo colorBlend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
 	colorBlend.attachmentCount = 1;
 	colorBlend.pAttachments = &blend;
@@ -1144,6 +1147,7 @@ VkRenderPass VulkanRenderer::getStereoRenderPass(StereoPassMode mode, VkSampleCo
 	subpasses[0].pResolveAttachments = hasResolve0 ? &resolveRef0 : nullptr;
 	subpasses[0].pDepthStencilAttachment = &depthRef0;
 	if(resolveDepth) {
+		// Not in PipelineState::key(): render passes with a single subpass are compatible with and without resolves
 		uint32_t resolveIdx = addAttachment(m_depthFormat, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 		                                    VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 		                                    VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,

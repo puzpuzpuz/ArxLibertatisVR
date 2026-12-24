@@ -2145,8 +2145,13 @@ float getHudDetail() {
 		return 1.f;
 	}
 	
+	// The gauges with their round backing next to the open inventory, both in interface pixels: see HudRoot::draw() and
+	// PlayerInventoryHud::anchorPosition(). On narrow screens (4:3) they would overlap before the height is used up.
+	const float minWidth = 840.f;
+	
 	float scale = getInterfaceScale(config.interface.hudScale, config.interface.hudScaleInteger);
-	return std::max(1.f, std::floor(minSizeRatio() / scale));
+	float maxScale = std::min(minSizeRatio(), float(g_size.width()) / minWidth);
+	return std::max(1.f, std::floor(maxScale / scale));
 }
 
 float getCursorDetail() {
