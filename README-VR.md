@@ -165,14 +165,16 @@ the beam: a short press takes, holding it grabs. The beam reaches 3.6 m, or 8.5 
 characters), like in the original game. While X is held the trigger does not start magic. A short press of X still opens
 the inventory, when you let go of it. Options → VR settings → Hold the inventory button to point turns this off.
 
-**Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Do the same to put it away
-(letting go of the grip there works too, if you keep it pressed while you hold the weapon), or hold the weapon over the
-shoulder for a moment with the blade pointing back. Swing to strike: faster, wider swings hit harder. A shield held up
-towards an attacker blocks part of the hit (the Defense skill helps; VR settings → Physical shield block).
+**Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
+swings hit harder. A shield held up towards an attacker blocks part of the hit (the Defense skill helps; VR settings →
+Physical shield block). How you hold the weapon and put it away depends on VR settings → Weapon auto-hold:
 
-If you turn off VR settings → Weapon auto-hold, the weapon (or bow) is only in your hand while you keep the grip pressed.
-Letting go puts it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with
-that hand, let go first.
+- **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts
+  it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with that hand, let go
+  first.
+- **On (default on PC):** the weapon stays in your hand without the grip. To put it away, reach over the shoulder and
+  press the grip again (letting go of it there works too, if you keep it pressed while you hold the weapon), or hold the
+  weapon over the shoulder for a moment with the blade pointing back.
 
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
 trigger to take the string, pull back and let go.

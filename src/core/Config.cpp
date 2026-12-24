@@ -55,7 +55,7 @@ namespace {
  * Standalone headsets (Android: Quest, Steam Frame) start with tuned mobile defaults: 2x MSAA, medium foveation,
  * 8x anisotropic filtering, no alpha-to-coverage, low model smoothing, mobile bloom, per-pixel lighting, relief/specular
  * surface effects, natural color grading and cel shading enabled, sharpening by the compositor, and a medium comfort
- * vignette
+ * vignette. The drawn weapon is only in the hand while the grip is held (user request).
  */
 #ifdef __ANDROID__
 constexpr bool Standalone = true;
@@ -172,7 +172,7 @@ constexpr const bool
 	vrNpcContact = true,
 	vrImprovedRuneDrawing = false,
 	vrPointerMode = true,
-	vrWeaponAutoHold = true,
+	vrWeaponAutoHold = !Standalone,
 	vrFoveationDynamic = true;
 
 #ifdef ARX_DEBUG

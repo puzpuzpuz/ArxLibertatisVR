@@ -19,6 +19,8 @@
 
 #include "vr/VRText.h"
 
+#include <string>
+
 #include "core/Config.h"
 
 namespace {
@@ -119,9 +121,25 @@ string="To repair the mechanism, double-tap the lever you've just found in your 
 string="NPCs can hear you, so mind your footsteps. Click the left stick to sneak.*You can try throwing an item away from you and it might make hostile NPCs move towards it.*Note that the stealth icon shows up on your left wrist when you are hiding."
 )";
 
+// Without the weapon auto-hold setting, replacing the texts above
+const std::string_view g_englishWeaponGrip = R"(
+[system_tutorial_3bis_new]
+string="To draw your weapon, reach over your shoulder and press the grip. Keep the grip pressed to hold the weapon, let go to put it away."
+
+[system_tutorial_4]
+string="Let go of the grip to put your weapon away.*Point at a dead body and press the right grip to open its inventory."
+)";
+
 } // anonymous namespace
 
 std::string_view getVRLocalisation(std::string_view language) {
 	// With the keyboard and the mouse the game's own texts (keys and clicks) apply
-	return (language == "english" && !config.vr.keyboardMouse) ? g_english : std::string_view();
+	if(language != "english" || config.vr.keyboardMouse) {
+		return std::string_view();
+	}
+	if(!config.vr.weaponAutoHold) {
+		static const std::string weaponGrip = std::string(g_english) + std::string(g_englishWeaponGrip);
+		return weaponGrip;
+	}
+	return g_english;
 }

@@ -1926,8 +1926,9 @@ public:
 			std::string_view label = getLocalised("system_menus_options_vr_weapon_auto_hold", "Weapon auto-hold");
 			auto cb = std::make_unique<CheckboxWidget>(checkboxSize(), hFontMenu, label);
 			cb->setChecked(config.vr.weaponAutoHold);
-			cb->stateChanged = [](bool checked) noexcept {
+			cb->stateChanged = [](bool checked) {
 				config.vr.weaponAutoHold = checked;
+				initLocalisation(); // The tutorial tells how to hold the weapon, see getVRLocalisation
 			};
 			addCenter(std::move(cb));
 		}
