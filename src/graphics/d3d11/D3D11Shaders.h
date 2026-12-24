@@ -1766,7 +1766,7 @@ PSOutput psMain(PSInput input) {
 	half3_t light = input.color.rgb;
 	float normalLength = dot(input.normal, input.normal);
 	float3 normal = input.normal * rsqrt(max(normalLength, 1e-20));
-	[branch] if(!model && lightCount.x > 0) {
+	[branch] if(!model && lightCount.x > 0 && normalLength > 0.01) {
 		half3_t dynamicLight, specular;
 		pixelLighting(input.world, normal, normal, lightCount.x, lightCount.x, 0, dynamicLight, specular);
 		light += dynamicLight;
@@ -1779,7 +1779,9 @@ PSOutput psMain(PSInput input) {
 	half_t stepped = (floor(x) + smoothstep(half_t(0.5) - stepSoftness, half_t(0.5) + stepSoftness, frac(x))) / steps;
 	half_t brightness = lerp(lifted, stepped, stepStrength) + half_t(0.03);
 	#ifdef WORLD_SHADOWS
-	brightness *= worldShadow(input.world, normal, light);
+	[branch] if(normalLength > 0.01) {
+		brightness *= worldShadow(input.world, normal, light);
+	}
 	#endif
 	if(lava) {
 		brightness = lerp(brightness, half_t(1), half_t(0.9));

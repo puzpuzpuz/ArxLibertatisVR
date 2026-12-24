@@ -305,23 +305,26 @@ def convert(rel_stem: str, src: str, inner: str, ext: str, args: argparse.Namesp
     raw_bytes = reader.read_bytes(src, inner)
     out_dir = Path(args.output) / OUTPUT_DIR
     out_path = out_dir / f"{rel_stem}.{args.format}"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-
     if is_icon(rel_stem):
         # Small, and compression would blur the outlines: always .png
         out_path = out_dir / f"{rel_stem}.png"
         im = Image.open(io.BytesIO(raw_bytes))
         alpha = None
         if ext != ".bmp":
-            if im.mode not in ("RGBA", "LA") and "transparency" not in im.info:
+            if im.mode not in ("RGBA", "LA", "PA") and "transparency" not in im.info:
                 return 0
             rgba = np.asarray(im.convert("RGBA"))
             rgb, alpha = rgba[..., :3], rgba[..., 3]
+            if alpha.min() == 255:
+                return 0
         else:
             rgb = np.asarray(im.convert("RGB"))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         icon = cel_shade_icon(rgb, args.line_width, args.ink, alpha)
         Image.fromarray(icon, "RGBA").save(out_path, optimize=True)
         return out_path.stat().st_size
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     image, has_alpha, _ = optimizer.prepare_image(raw_bytes, rel_stem, ext, MAX_SIZE, 0.0)
 
@@ -372,13 +375,14 @@ def main() -> int:
     jobs = []
     compressed = 0
     for rel_stem, (src, inner, ext) in sorted(textures.items()):
+        if ext == ".ktx":
+            if is_icon(rel_stem) or rel_stem.startswith("graph/obj3d/"):
+                compressed += 1
+            continue
         if is_icon(rel_stem):
             if ext not in (".bmp", ".png"):  # The others are not transparent and not used
                 continue
         elif not rel_stem.startswith("graph/obj3d/"):
-            continue
-        if ext == ".ktx":
-            compressed += 1
             continue
         jobs.append((rel_stem, src, inner, ext))
     if compressed:
@@ -389,20 +393,24 @@ def main() -> int:
     print(f"Drawing {len(jobs)} textures as {args.format}, {args.jobs} jobs")
 
     failed = 0
+    skipped = 0
     size = 0
     with tempfile.TemporaryDirectory(prefix="arx-cel-") as tmp_root:
         with concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs, initializer=init_worker) as pool:
             futures = {pool.submit(convert, *job, args, astcenc, tmp_root): job[0] for job in jobs}
             for done, future in enumerate(concurrent.futures.as_completed(futures), 1):
                 try:
-                    size += future.result()
+                    bytes_written = future.result()
+                    if bytes_written == 0:
+                        skipped += 1
+                    size += bytes_written
                 except Exception as e:  # Go on with the others, the game uses the original for this one
                     failed += 1
                     print(f"  Warning: could not convert {futures[future]}: {e!r}")
                 if done % 100 == 0 or done == len(jobs):
                     print(f"  {done}/{len(jobs)} ({time.monotonic() - t0:.1f}s)...", flush=True)
 
-    print(f"\nDone in {time.monotonic() - t0:.1f}s: {len(jobs) - failed} textures, {size / 1e6:.1f} MB"
+    print(f"\nDone in {time.monotonic() - t0:.1f}s: {len(jobs) - failed - skipped} textures, {size / 1e6:.1f} MB"
           f" in {Path(args.output) / OUTPUT_DIR}")
     return 1 if failed else 0
 

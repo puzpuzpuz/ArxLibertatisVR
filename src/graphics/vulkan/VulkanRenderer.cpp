@@ -1445,6 +1445,7 @@ void VulkanRenderer::releaseOutlineDepth() {
 		}
 	}
 
+	m_postOutlineDepth = VK_NULL_HANDLE;
 	releaseImageTarget(m_outlineDepth);
 
 }

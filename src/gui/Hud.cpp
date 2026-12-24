@@ -1179,8 +1179,11 @@ void DamagedEquipmentGui::init() {
 void DamagedEquipmentGui::updateRect(const Rectf & parent) {
 	m_rect = createChild(parent, Anchor_BottomRight, m_size * m_scale, Anchor_BottomLeft);
 	
-	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, indicatorVertSpacing()))) {
-		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.bottom - indicatorVertSpacing());
+	// Room for the purse above the open bags and the round backing around the icon (see getVRHudAreas)
+	float vertSpacing = usesDrawnHudPanels() ? std::max(indicatorVertSpacing(), 52.f * m_scale)
+	                                         : indicatorVertSpacing();
+	if(g_playerInventoryHud.rect().overlaps(m_rect + Vec2f(0.0f, vertSpacing))) {
+		m_rect.move(0.0f, g_playerInventoryHud.rect().top - parent.bottom - vertSpacing);
 	}
 	
 	if(g_secondaryInventoryHud.rect().overlaps(m_rect  + Vec2f(0.0f, -indicatorHorizSpacing()))) {

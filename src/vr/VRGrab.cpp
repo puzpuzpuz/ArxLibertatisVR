@@ -958,11 +958,15 @@ bool updateVRDraggedEntity(Entity & entity) {
 	// A new drag: the icon centered on the cursor (see below)
 	static EntityHandle s_draggedEntity;
 	static unsigned long s_draggedEntityFrame = 0;
-	if(s_draggedEntity != entity.index() || s_draggedEntityFrame + 2 < g_frame) {
+	static float s_draggedIconScale = 0.f;
+	float iconScale = getCursorIconScale();
+	if(s_draggedEntity != entity.index() || s_draggedEntityFrame + 2 < g_frame
+	   || (g_vr->isPointingAtUI() && s_draggedIconScale != iconScale)) {
 		centerDraggedIcon(entity);
 	}
 	s_draggedEntity = entity.index();
 	s_draggedEntityFrame = g_frame;
+	s_draggedIconScale = iconScale;
 	bool newGrab = (hand.entity != entity.index() || hand.state == GrabNone || hand.lastFrame + 2 < g_frame);
 	if(!newGrab && !hand.direct && g_vr->isPointingAtItemDropArea()) {
 		hand.resetGrab(); // Back to the cursor
