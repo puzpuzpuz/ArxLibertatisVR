@@ -90,7 +90,7 @@ Download these two packs, you don't need to unpack them. Together they replace 2
 | Pack | Contents |
 |---|---|
 | [HD Texture Pack 2026 by Felldude](https://www.nexusmods.com/arxfatalis/mods/25) (Nexus Mods) | 1,551 HD textures |
-| [`arx_enhanced.zip`](https://drive.google.com/file/d/1g-j7mMZLzz4LUTnKdDyhEPCjlMqkPXKC/view?usp=sharing) (Google Drive) | 1,051 HD textures, mostly others, and 45 more detailed models |
+| [`arx_enhanced.zip`](https://drive.google.com/file/d/1g-j7mMZLzz4LUTnKdDyhEPCjlMqkPXKC/view?usp=sharing) (Google Drive) | 1,051 HD textures, most of them not in the first pack, and 45 more detailed models |
 
 The scripts in this repository convert the packs to ASTC, a compressed format that the GPU of the headset uses directly.
 The textures then take about a quarter of the graphics memory, and the game runs faster. The scripts run on your
