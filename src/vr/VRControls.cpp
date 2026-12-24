@@ -1220,9 +1220,9 @@ static void drawPointerBeam(const PointerBeam & beam) {
 		Color startColor = Color::rgb(0.35f, 0.6f, 1.f);
 		Color endColor = Color::rgb(0.1f, 0.2f, 0.4f);
 		if(beam.selecting) {
-			// Bright up to the object it selects, dim without one
-			startColor = beam.hit ? Color::rgb(0.5f, 0.4f, 0.15f) : Color::rgb(0.12f, 0.2f, 0.35f);
-			endColor = beam.hit ? Color::rgb(1.f, 0.75f, 0.3f) : Color::rgb(0.06f, 0.1f, 0.18f);
+			// Bright yellow up to the object it selects, a dim and very light yellow without one
+			startColor = beam.hit ? Color::rgb(0.5f, 0.4f, 0.15f) : Color::rgb(0.34f, 0.32f, 0.25f);
+			endColor = beam.hit ? Color::rgb(1.f, 0.75f, 0.3f) : Color::rgb(0.18f, 0.17f, 0.13f);
 		}
 		TexturedVertex ribbon[4];
 		worldToClipSpace(beam.start - side, ribbon[0]);
@@ -1315,7 +1315,10 @@ static void drawPointerBeam(const PointerBeam & beam) {
 		worldToClipSpace(center + right - down, dot[1]);
 		worldToClipSpace(center - right + down, dot[2]);
 		worldToClipSpace(center + right + down, dot[3]);
-		Color dotColor = (beam.selecting && beam.hit) ? Color::rgb(1.f, 0.85f, 0.45f) : Color::rgb(0.6f, 0.85f, 1.f);
+		Color dotColor = Color::rgb(0.6f, 0.85f, 1.f);
+		if(beam.selecting) {
+			dotColor = beam.hit ? Color::rgb(1.f, 0.85f, 0.45f) : Color::rgb(0.95f, 0.9f, 0.72f);
+		}
 		dot[0].color = dot[1].color = dot[2].color = dot[3].color = dotColor.toRGBA();
 		UseRenderState dotState(render3D().depthTest(!beam.selecting).depthWrite(false).blendAdditive());
 		EERIEDRAWPRIM(Renderer::TriangleStrip, dot, 4);
