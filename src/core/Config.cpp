@@ -55,7 +55,7 @@ namespace {
  * Standalone headsets (Android: Quest, Steam Frame) start with tuned mobile defaults: 2x MSAA, medium foveation,
  * 8x anisotropic filtering, no alpha-to-coverage, low model smoothing, mobile bloom, per-pixel lighting, relief/specular
  * surface effects, natural color grading and cel shading enabled, sharpening by the compositor, and a medium comfort
- * vignette
+ * vignette. The drawn weapon is only in the hand while the grip is held (user request).
  */
 #ifdef __ANDROID__
 constexpr bool Standalone = true;
@@ -171,6 +171,8 @@ constexpr const bool
 	vrShieldBlock = true,
 	vrNpcContact = true,
 	vrImprovedRuneDrawing = false,
+	vrPointerMode = true,
+	vrWeaponAutoHold = !Standalone,
 	vrFoveationDynamic = true;
 
 #ifdef ARX_DEBUG
@@ -393,6 +395,8 @@ constexpr const std::string_view
 	vrFullMouse = "full_mouse",
 	vrBodyRadius = "body_radius",
 	vrThrowStrength = "throw_strength",
+	vrPointerMode = "pointer_mode",
+	vrWeaponAutoHold = "weapon_auto_hold",
 	vrShowHud = "show_hud",
 	vrDebugRay = "debug_ray",
 	vrShowPerf = "show_perf",
@@ -720,6 +724,8 @@ bool Config::save() {
 	writer.writeKey(Key::vrFullMouse, vr.fullMouse);
 	writer.writeKey(Key::vrBodyRadius, vr.bodyRadius);
 	writer.writeKey(Key::vrThrowStrength, vr.throwStrength);
+	writer.writeKey(Key::vrPointerMode, vr.pointerMode);
+	writer.writeKey(Key::vrWeaponAutoHold, vr.weaponAutoHold);
 	writer.writeKey(Key::vrShowHud, vr.showHud);
 	writer.writeKey(Key::vrDebugRay, vr.debugRay);
 	writer.writeKey(Key::vrShowPerf, vr.showPerf);
@@ -939,6 +945,8 @@ bool Config::init(const fs::path & file) {
 	vr.fullMouse = !Standalone && reader.getKey(Section::VR, Key::vrFullMouse, Default::vrFullMouse);
 	vr.bodyRadius = glm::clamp(reader.getKey(Section::VR, Key::vrBodyRadius, Default::vrBodyRadius), 0.15f, 0.52f);
 	vr.throwStrength = glm::clamp(reader.getKey(Section::VR, Key::vrThrowStrength, Default::vrThrowStrength), 0.f, 5.f);
+	vr.pointerMode = reader.getKey(Section::VR, Key::vrPointerMode, Default::vrPointerMode);
+	vr.weaponAutoHold = reader.getKey(Section::VR, Key::vrWeaponAutoHold, Default::vrWeaponAutoHold);
 	vr.showHud = reader.getKey(Section::VR, Key::vrShowHud, Default::vrShowHud);
 	vr.debugRay = reader.getKey(Section::VR, Key::vrDebugRay, Default::vrDebugRay);
 	vr.showPerf = reader.getKey(Section::VR, Key::vrShowPerf, Default::vrShowPerf);
