@@ -13,16 +13,44 @@ The source code is available under the GPLv3+ license with some additional terms
 
 ## Arx Libertatis VR
 
-This fork adds virtual reality support, built on OpenXR: your body follows the headset and controllers, you swing your
-weapon to fight, hold up your shield to block, draw the runes in the air with your hand, and read the book and notes in
-your hands. Physics is simulated with [Jolt Physics](https://github.com/jrouwe/JoltPhysics): ragdolls, items pushed by
-the hands and weapons, and limbs cut off where the blade cuts.
+[ArxLibertatisVR](https://github.com/cmpayc/ArxLibertatisVR) adds virtual reality support, built on OpenXR: your body
+follows the headset and controllers, you swing your weapon to fight, hold up your shield to block, draw the runes in the
+air with your hand, and read the book and notes in your hands. Physics is simulated with
+[Jolt Physics](https://github.com/jrouwe/JoltPhysics): ragdolls, items pushed by the hands and weapons, and limbs cut
+off where the blade cuts.
 
-* Download: [Releases](https://github.com/cmpayc/ArxLibertatisVR/releases) (Windows, 64-bit)
-* Needs a PC VR headset with SteamVR or the Meta Quest PC app (Quest Link), and the Arx Fatalis game data
-* Installation, controls, settings and known issues: [README-VR.md](README-VR.md)
+This fork of it is about playing on a Meta Quest, without a PC. Its goals are:
 
-The VR code is in `src/vr/` and is built with the `USE_OPENXR` CMake option (on by default, Windows only).
+* **A smooth game**: a steady 72 fps on Quest 3, with a renderer made for the GPU of the headset.
+* **Better visuals on Quest**: dynamic shadows, normal maps, HD textures in a format the headset can use directly, and
+  [cel shading](#cel-shading).
+* **A better user interface and experience in VR**, such as a HUD that is sharp in the headset.
+
+To play:
+
+* **Quest, standalone:** [Installation on Quest](README-VR.md#installation-on-quest) covers the game, its data, the HD
+  textures and the cel shading textures.
+* **PC VR** (SteamVR or Quest Link): use the [Windows releases](https://github.com/cmpayc/ArxLibertatisVR/releases) of
+  the original project.
+* **Controls, settings and known issues** of both: [README-VR.md](README-VR.md)
+
+The VR code is in `src/vr/` and is built with the `USE_OPENXR` CMake option (on by default, Windows and Android only).
+
+### Cel shading
+
+The Quest version draws the game like a comic by default: light in a few steps, flat colors, ink outlines and a HUD in that
+style. Left without it, right with it, taken on a Quest 3:
+
+![A guard next to a torch, without and with cel shading](https://github.com/user-attachments/assets/545d29a8-32b9-473b-ac40-2bc85dce8f1b)
+
+![Two goblins in the dungeon, without and with cel shading](https://github.com/user-attachments/assets/59d11e05-8059-4042-86d9-241b166d996d)
+
+To get the flat colors and ink lines on the surfaces, make the
+[textures for it](README-VR.md#4-make-the-cel-shading-textures-recommended). Without them only the light, the colors, the
+outlines and the frames of the HUD change.
+
+You can turn it off in Options → Video → Cel shading, also while playing. It takes 0.5 to 1.9 ms more GPU time per frame
+on a Quest 3, so also try that if the game does not run smoothly.
 
 ## Contact
 

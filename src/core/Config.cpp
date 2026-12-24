@@ -54,7 +54,8 @@ namespace {
 /*
  * Standalone headsets (Android: Quest, Steam Frame) start with tuned mobile defaults: 2x MSAA, medium foveation,
  * 8x anisotropic filtering, no alpha-to-coverage, low model smoothing, mobile bloom, per-pixel lighting, relief/specular
- * surface effects and natural color grading enabled, sharpening by the compositor, and a medium comfort vignette
+ * surface effects, natural color grading and cel shading enabled, sharpening by the compositor, and a medium comfort
+ * vignette
  */
 #ifdef __ANDROID__
 constexpr bool Standalone = true;
@@ -135,7 +136,7 @@ constexpr const bool
 	antialiasing = true,
 	colorkeyAntialiasing = true,
 	pixelLighting = true,
-	celShading = false,
+	celShading = Standalone,
 	limitSpeechWidth = true,
 	hudScaleInteger = true,
 	bookScaleInteger = false,
