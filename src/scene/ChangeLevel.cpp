@@ -382,8 +382,8 @@ bool hasWalkedIntoNextLevel() {
 				const Vec3f inwards = blocked.entrance - blocked.start;
 				const bool steppedBack = glm::dot(player.pos - blocked.entrance, inwards)
 				                         <= Tolerance * glm::length(inwards);
-				// The level can also be on that side, if the player started in or next to the zone. The passages end
-				// less than 6 m from where the player gets into them.
+				// The level can also be on that side, if the player started in or next to the zone. The passages end up to
+				// 6.1 m from where the player gets into them (measured in 34 of 48).
 				constexpr float BeyondPassageDistance = 1000.f;
 				blocked.leftBehind = blocked.leftBehind || steppedBack
 				                     || fartherThan(player.pos, blocked.entrance, BeyondPassageDistance);
