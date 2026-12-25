@@ -1471,6 +1471,10 @@ bool VRSystem::beginFrame(bool loading) {
 }
 
 void VRSystem::beginLoadingFrame(const Vec2i & windowSize) {
+	pollEvents();
+	if(!hasSession()) {
+		return;
+	}
 	beginFrame(true);
 	beginUIRender(windowSize);
 }

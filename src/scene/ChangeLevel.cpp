@@ -292,6 +292,7 @@ static BlockedPassage g_blockedPassage;
 bool ARX_CHANGELEVEL_StartNew() {
 	
 	g_blockedPassage = { };
+	g_teleportIssuer.clear();
 	
 	g_currentPlathrough.startTime = std::time(nullptr);
 	g_currentPlathrough.uniqueId = Random::get(u64(1), std::numeric_limits<u64>::max());
@@ -354,7 +355,9 @@ bool hasWalkedIntoNextLevel() {
 	
 	// Real steps still move the player while a script has the controls
 	if(inPassage && (BLOCK_PLAYER_CONTROLS || cinematicBorder.isActive() || !cinematicIsStopped())) {
-		g_blockedPassage = { g_teleportToArea, player.pos, player.pos, true };
+		if(g_blockedPassage.area != g_teleportToArea) {
+			g_blockedPassage = { g_teleportToArea, player.pos, player.pos, true };
+		}
 	}
 	
 	if(BlockedPassage & blocked = g_blockedPassage; blocked.area) {
@@ -2751,9 +2754,11 @@ void ARX_CHANGELEVEL_Load(const fs::path & savefile) {
 	
 	// A game saved in a passage does not go on to the next level at once. For one saved after arriving in the level, the
 	// way back is still blocked (see ARX_CHANGELEVEL_Pop_Player).
-	const Zone * zone = findPlayerZone();
-	g_teleportIssuer = zone ? zone->controled : std::string();
+	g_teleportIssuer.clear();
 	if(CHANGE_LEVEL_ICON != NoChangeLevel) {
+		if(const Zone * zone = findPlayerZone()) {
+			g_teleportIssuer = zone->controled;
+		}
 		g_blockedPassage = { g_teleportToArea, player.pos, player.pos, true };
 	}
 	

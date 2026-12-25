@@ -51,6 +51,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include <exception>
 #include <limits>
 #include <map>
+#include <string_view>
 #include <unordered_map>
 
 #include <boost/scoped_array.hpp>

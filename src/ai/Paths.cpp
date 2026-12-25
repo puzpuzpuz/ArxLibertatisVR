@@ -233,6 +233,7 @@ void ARX_PATH_UpdateAllZoneInOutInside() {
 			
 			if(last) {
 				CHANGE_LEVEL_ICON = NoChangeLevel;
+				g_teleportIssuer.clear();
 				EntityLeavingLastZone(entities.player(), last);
 			}
 			

@@ -840,6 +840,7 @@ bool ArxGame::initGame()
 	LogDebug("LSV Init");
 	g_teleportToArea = { };
 	TELEPORT_TO_POSITION.clear();
+	g_teleportIssuer.clear();
 	LogDebug("Mset");
 	
 	LogDebug("AnimManager Init");
@@ -1341,6 +1342,7 @@ void ArxGame::doFrame() {
 		ARX_CHANGELEVEL_Change(g_teleportToArea, TELEPORT_TO_POSITION, float(TELEPORT_TO_ANGLE));
 		g_teleportToArea = { };
 		TELEPORT_TO_POSITION.clear();
+		g_teleportIssuer.clear();
 	}
 
 	if(LOADQUEST_SLOT != SavegameHandle() && LOADQUEST_SLOT.handleData() < long(savegames.size())) {

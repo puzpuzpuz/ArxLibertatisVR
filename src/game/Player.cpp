@@ -2601,6 +2601,7 @@ void ARX_GAME_Reset() {
 	setDraggedEntity(nullptr);
 	g_cameraEntity = nullptr;
 	CHANGE_LEVEL_ICON = NoChangeLevel;
+	g_teleportIssuer.clear();
 	
 	ClearTileLights();
 }
