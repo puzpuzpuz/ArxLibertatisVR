@@ -1279,6 +1279,7 @@ void ArxGame::managePlayerControls() {
 	 */
 	if(isVRModeActive() && (player.Interface & INTER_PLAYERBOOK)) {
 		TRUE_PLAYER_MOUSELOOK_ON = false;
+		WILLRETURNTOFREELOOK = false;
 		bForceEscapeFreeLook = true;
 		bInverseInventory = true;
 		lOldTruePlayerMouseLook = false;

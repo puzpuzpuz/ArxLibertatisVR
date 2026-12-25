@@ -86,9 +86,11 @@ struct TrackingToWorld {
 	Vec3f consumed = Vec3f(0.f);
 	float scale = 100.f;
 	glm::mat4x4 worldToScreen = glm::mat4x4(1.f); //!< Center camera, window-sized screen
-	Vec3f originFromPlayer = Vec3f(0.f); //!< origin - getVRViewPosition(), to follow the player before the next frame
+	Vec3f originFromPlayer = Vec3f(0.f); //!< unclamped origin - getVRViewPosition(), to follow the player before the next frame
 };
 TrackingToWorld g_trackingToWorld;
+
+Vec3f clampViewOrigin(const Vec3f & origin, const Vec3f & viewPosition);
 
 Vec3f toVec(const XrVector3f & v) {
 	return Vec3f(v.x, v.y, v.z);
@@ -148,12 +150,13 @@ void syncVRTrackingToPlayer() {
 	g_playSpaceYaw = MAKEANGLE(g_playSpaceYaw + vr::wrapDegrees(bodyYaw - g_lastBodyYaw));
 	g_lastBodyYaw = bodyYaw;
 	g_trackingToWorld.body = glm::transpose(glm::mat3x3(toRotationMatrix(Anglef(0.f, g_playSpaceYaw, 0.f))));
-	g_trackingToWorld.origin = getVRViewPosition() + g_trackingToWorld.originFromPlayer;
+	const Vec3f position = getVRViewPosition();
+	g_trackingToWorld.origin = clampViewOrigin(position + g_trackingToWorld.originFromPlayer, position);
 	g_trackingToWorld.consumed = Vec3f(g_consumedOffset.x, 0.f, g_consumedOffset.y);
 }
 
 void updateVRViewHeight() {
-	const bool airborne = player.jumpphase != NotJumping || player.falling;
+	const bool airborne = (player.jumpphase != NotJumping && player.jumpphase != JumpEnd) || player.falling;
 	g_viewHeight.update(player.pos, airborne, toMsf(g_platformTime.lastFrameDuration()) / 1000.f);
 }
 
@@ -271,6 +274,20 @@ static float getAllowedLean(const Vec3f & origin, const Vec3f & eyes) {
 	return allowed;
 }
 
+namespace {
+
+//! Behind the player on steps, keep the view 10 cm away from a low ceiling (going down) or the floor (going up)
+Vec3f clampViewOrigin(const Vec3f & origin, const Vec3f & viewPosition) {
+	const Vec3f standing = origin + Vec3f(0.f, player.pos.y - viewPosition.y, 0.f);
+	const float behind = glm::distance(standing, origin);
+	if(behind > 1.f) {
+		return glm::mix(standing, origin, std::min(getAllowedLean(standing, origin) / behind, 1.f));
+	}
+	return origin;
+}
+
+} // anonymous namespace
+
 bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 
 	if(!g_vr || !g_vr->isRenderingFrame()) {
@@ -334,6 +351,7 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 	// Place the tracking space in the world
 	float heading;
 	Vec3f origin;
+	Vec3f originFromPlayer(0.f);
 	if(isPlayer) {
 		float bodyYaw = player.angle.getYaw();
 		if(!g_playSpaceValid) {
@@ -390,13 +408,8 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 		}
 		g_crouchDrop += (crouchDrop - g_crouchDrop) * (1.f - std::exp(-g_vr->getFrameDuration() * 20.f));
 		origin.y += g_crouchDrop;
-		
-		// Behind the player on steps, the view must not be above a low ceiling (going down) or below the floor
-		const Vec3f standing = origin + Vec3f(0.f, player.pos.y - position.y, 0.f);
-		const float behind = glm::distance(standing, origin);
-		if(behind > 1.f) {
-			origin = glm::mix(standing, origin, std::min(getAllowedLean(standing, origin) / behind, 1.f));
-		}
+		originFromPlayer = origin - position;
+		origin = clampViewOrigin(origin, position);
 	} else {
 		// Scripted cameras: the camera defines the origin and heading
 		heading = cam.angle.getYaw();
@@ -495,7 +508,7 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 	// Pointing into the world only makes sense from the player's own point of view
 	g_trackingToWorld.valid = isPlayer;
 	g_trackingToWorld.origin = origin;
-	g_trackingToWorld.originFromPlayer = origin - getVRViewPosition();
+	g_trackingToWorld.originFromPlayer = originFromPlayer;
 	g_trackingToWorld.body = body;
 	g_trackingToWorld.consumed = consumed;
 	g_trackingToWorld.scale = scale;
@@ -695,7 +708,8 @@ bool getVRHeadPose(Vec3f & position, glm::mat3x3 & rotation) {
 	}
 	if(isVRFullMouse()) {
 		// At the model's eyes, looking where the mouse turned and tilted the view (see prepareVRCamera)
-		position = getVRViewPosition() + g_trackingToWorld.originFromPlayer;
+		const Vec3f viewPosition = getVRViewPosition();
+		position = clampViewOrigin(viewPosition + g_trackingToWorld.originFromPlayer, viewPosition);
 		rotation = getMouseViewRotation();
 		return true;
 	}

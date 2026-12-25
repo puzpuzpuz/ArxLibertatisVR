@@ -64,6 +64,9 @@ public:
 		}
 		m_airborne = airborne;
 		m_player = player;
+		if(dt <= 0.f) {
+			return;
+		}
 		
 		// The exact solution for a frame, so that it looks the same at any frame rate
 		const float rate = 2.f / SmoothTime;

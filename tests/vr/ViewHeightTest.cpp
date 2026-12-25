@@ -136,6 +136,16 @@ int main() {
 		view.reset();
 		check(view.get(player) == player.y, "at the height of the player after a reset");
 		
+		// Zero or negative dt leaves the smoothed height unchanged
+		view.update(player, false, dt);
+		player.y -= 25.f;
+		view.update(player, false, dt);
+		float height = view.get(player);
+		view.update(player, false, 0.f);
+		check(view.get(player) == height, "zero dt does not change height");
+		view.update(player, false, -dt);
+		check(view.get(player) == height, "negative dt does not change height");
+		
 	}
 	
 	check(std::abs(stairsBehind[0] - stairsBehind[2]) < 2.f, "the same at 72 and 120 Hz");

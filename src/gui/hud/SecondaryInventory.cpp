@@ -33,6 +33,7 @@
 #include "gui/Dragging.h"
 #include "gui/Hud.h"
 #include "gui/Interface.h"
+#include "gui/book/Book.h"
 #include "gui/hud/HudCommon.h"
 #include "gui/hud/PlayerInventory.h"
 #include "input/Input.h"
