@@ -448,6 +448,12 @@ void SecondaryInventoryHud::open(Entity * container) {
 			return;
 		}
 		
+		#if ARX_HAVE_OPENXR
+		if(isVRMotionControlled()) {
+			g_playerBook.close(); // VR: it covers the inventories, see ArxGame::managePlayerControls
+		}
+		#endif
+		
 		if(player.Interface & INTER_COMBATMODE) {
 			#if ARX_HAVE_OPENXR
 			if(!suspendVRCombatMode()) // VR: the weapon stays in the hand
