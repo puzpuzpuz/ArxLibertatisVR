@@ -97,7 +97,7 @@ string="Tap a Magic Scroll in your inventory with the right trigger to memorise 
 string="Now the spell has been precast: its symbol floats above your right hand. To cast it, make a fist (grip and trigger) and move it the way the arrow next to the symbol points"
 
 [system_tutorial_16]
-string="When the stairs icon shows on your left wrist, jump ('A') to change level."
+string="To change level, just walk on into the passage or up and down the stairs."
 
 [system_tutorial_level_01]
 string="Congratulations! Your character's level has increased (see the icon on your left wrist)! Open your book ('B') to allocate additional experience points."
@@ -130,12 +130,6 @@ string="To draw your weapon, reach over your shoulder and press the grip. Keep t
 string="Let go of the grip to put your weapon away.*Point at a dead body and press the right grip to open its inventory."
 )";
 
-// With the walk to change level setting, replacing the texts above
-const std::string_view g_englishWalkToChangeLevel = R"(
-[system_tutorial_16]
-string="To change level, just walk on into the passage or up and down the stairs."
-)";
-
 } // anonymous namespace
 
 std::string_view getVRLocalisation(std::string_view language) {
@@ -143,13 +137,9 @@ std::string_view getVRLocalisation(std::string_view language) {
 	if(language != "english" || config.vr.keyboardMouse) {
 		return std::string_view();
 	}
-	static std::string texts;
-	texts = g_english;
 	if(!config.vr.weaponAutoHold) {
-		texts += g_englishWeaponGrip;
+		static const std::string weaponGrip = std::string(g_english) + std::string(g_englishWeaponGrip);
+		return weaponGrip;
 	}
-	if(config.vr.walkToChangeLevel) {
-		texts += g_englishWalkToChangeLevel;
-	}
-	return texts;
+	return g_english;
 }

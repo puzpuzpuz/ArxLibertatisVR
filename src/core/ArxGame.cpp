@@ -1324,8 +1324,7 @@ void ArxGame::doFrame() {
 
 	bool walkedIntoNextLevel = false;
 	#if ARX_HAVE_OPENXR
-	walkedIntoNextLevel = hasWalkedIntoNextLevel()
-	                      && g_vr && config.vr.walkToChangeLevel && ARXmenu.mode() == Mode_InGame;
+	walkedIntoNextLevel = hasWalkedIntoNextLevel() && g_vr && ARXmenu.mode() == Mode_InGame;
 	#endif
 
 	// Are we being teleported ?

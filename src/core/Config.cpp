@@ -173,7 +173,6 @@ constexpr const bool
 	vrImprovedRuneDrawing = false,
 	vrPointerMode = true,
 	vrWeaponAutoHold = !Standalone,
-	vrWalkToChangeLevel = true,
 	vrFoveationDynamic = true;
 
 #ifdef ARX_DEBUG
@@ -398,7 +397,6 @@ constexpr const std::string_view
 	vrThrowStrength = "throw_strength",
 	vrPointerMode = "pointer_mode",
 	vrWeaponAutoHold = "weapon_auto_hold",
-	vrWalkToChangeLevel = "walk_to_change_level",
 	vrShowHud = "show_hud",
 	vrDebugRay = "debug_ray",
 	vrShowPerf = "show_perf",
@@ -728,7 +726,6 @@ bool Config::save() {
 	writer.writeKey(Key::vrThrowStrength, vr.throwStrength);
 	writer.writeKey(Key::vrPointerMode, vr.pointerMode);
 	writer.writeKey(Key::vrWeaponAutoHold, vr.weaponAutoHold);
-	writer.writeKey(Key::vrWalkToChangeLevel, vr.walkToChangeLevel);
 	writer.writeKey(Key::vrShowHud, vr.showHud);
 	writer.writeKey(Key::vrDebugRay, vr.debugRay);
 	writer.writeKey(Key::vrShowPerf, vr.showPerf);
@@ -950,7 +947,6 @@ bool Config::init(const fs::path & file) {
 	vr.throwStrength = glm::clamp(reader.getKey(Section::VR, Key::vrThrowStrength, Default::vrThrowStrength), 0.f, 5.f);
 	vr.pointerMode = reader.getKey(Section::VR, Key::vrPointerMode, Default::vrPointerMode);
 	vr.weaponAutoHold = reader.getKey(Section::VR, Key::vrWeaponAutoHold, Default::vrWeaponAutoHold);
-	vr.walkToChangeLevel = reader.getKey(Section::VR, Key::vrWalkToChangeLevel, Default::vrWalkToChangeLevel);
 	vr.showHud = reader.getKey(Section::VR, Key::vrShowHud, Default::vrShowHud);
 	vr.debugRay = reader.getKey(Section::VR, Key::vrDebugRay, Default::vrDebugRay);
 	vr.showPerf = reader.getKey(Section::VR, Key::vrShowPerf, Default::vrShowPerf);

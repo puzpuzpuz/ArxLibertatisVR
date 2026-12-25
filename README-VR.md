@@ -166,10 +166,8 @@ characters), like in the original game. While X is held the trigger does not sta
 the inventory, when you let go of it. Options → VR settings → Hold the inventory button to point turns this off.
 
 **Changing level.** Walk on into the passage or the stairs that lead to another level. The game loads the level as soon as
-you are in the passage. With Options → VR settings → Walk to change level turned off, an invisible wall stops you there
-like in the original game: press A when the stairs icon shows on your left wrist. The icon also shows after loading a game
-saved in such a passage, or if you walk straight back after arriving: press A, or step out of the passage, stop and walk
-into it again.
+you are in the passage. If you walk straight back after arriving, or load a game saved in such a passage, the stairs icon
+shows on your left wrist instead: press A, or step out of the passage, stop and walk into it again.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
 swings hit harder. A shield held up towards an attacker blocks part of the hit (the Defense skill helps; VR settings →
@@ -197,8 +195,8 @@ keyboard next to the menu.
 ## VR settings
 
 Options → VR settings: turning, snap angle or smooth speed, comfort vignette, physical shield block, improved rune
-drawing, weapon auto-hold, pointing with the inventory button, walking to change level, movement direction, main hand,
-height, throw strength, and the desktop view (full screen, window or off; applied after a restart).
+drawing, weapon auto-hold, pointing with the inventory button, movement direction, main hand, height, throw strength,
+and the desktop view (full screen, window or off; applied after a restart).
 
 More settings are in the `[vr]` section of `cfg.ini`. The OpenXR runtime is chosen with `runtime=`:
 
