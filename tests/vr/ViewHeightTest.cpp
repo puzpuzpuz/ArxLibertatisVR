@@ -121,6 +121,18 @@ int main() {
 		float after = view.get(player) - player.y;
 		check(after > 0.f && after < before && before - after < 3.f, "a step is still smoothed in the air");
 		
+		// The view moves up evenly behind the player, then a jump: not faster than the player because it moved already
+		view.reset();
+		for(int frame = 0; frame < hz; frame++) {
+			player.y -= 200.f * dt;
+			view.update(player, false, dt);
+		}
+		before = view.get(player) - player.y;
+		player.y -= 650.f * dt;
+		view.update(player, true, dt);
+		after = view.get(player) - player.y;
+		check(after <= before && before - after < 1.f, "the speed of the view is not added to a jump");
+		
 		view.reset();
 		check(view.get(player) == player.y, "at the height of the player after a reset");
 		

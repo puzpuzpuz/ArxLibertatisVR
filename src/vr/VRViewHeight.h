@@ -57,7 +57,12 @@ public:
 			m_valid = true;
 		} else if(airborne) {
 			m_height += player.y - m_player.y;
+			if(!m_airborne) {
+				// The view moves with the player from now on: its own speed until now would be added to that
+				m_speed = 0.f;
+			}
 		}
+		m_airborne = airborne;
 		m_player = player;
 		
 		// The exact solution for a frame, so that it looks the same at any frame rate
@@ -78,6 +83,7 @@ public:
 private:
 	
 	bool m_valid = false;
+	bool m_airborne = false; //!< In the last update
 	glm::vec3 m_player = glm::vec3(0.f); //!< In the last update
 	float m_height = 0.f;
 	float m_speed = 0.f; //!< cm/s, without the movement in the air

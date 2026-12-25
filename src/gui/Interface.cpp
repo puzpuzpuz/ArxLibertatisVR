@@ -1273,12 +1273,19 @@ void ArxGame::managePlayerControls() {
 
 	/*
 	 * VR: the book held in a hand covers the inventory above the wrist, so only one of them is open (user request). The
-	 * inventory is closed as long as the book is open, however it was opened, and stays closed after it. Not only when
-	 * the book opens: the right click (the grip on the book) is the free look button, letting go of it opens the inventory.
+	 * inventory is closed as long as the book is open, however it was opened, and stays closed after it.
+	 * The right click (the grip on the book) is the free look button, and letting go of it opens the inventory: no free
+	 * look until it is let go, also if the book is closed before that.
 	 */
-	if(isVRModeActive() && (player.Interface & INTER_PLAYERBOOK) && !TRUE_PLAYER_MOUSELOOK_ON) {
+	if(isVRModeActive() && (player.Interface & INTER_PLAYERBOOK)) {
+		TRUE_PLAYER_MOUSELOOK_ON = false;
+		bForceEscapeFreeLook = true;
 		bInverseInventory = true;
 		lOldTruePlayerMouseLook = false;
+		// A container closes the book when it opens. Below it is only closed together with an open inventory.
+		if(g_secondaryInventoryHud.isOpen()) {
+			g_secondaryInventoryHud.close();
+		}
 	}
 
 	// Check For Combat Mode ON/OFF
