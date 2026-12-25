@@ -703,6 +703,14 @@ bool FastSceneLoad(const res::path & partial_path, Vec3f & trans) {
 }
 
 
+/*!
+ * Texture of the invisible walls, which close the passages to other levels for example: it is fully transparent.
+ *
+ * They only block the way and are never drawn. The versions of the texture in upscaled texture packs are not completely
+ * transparent, the walls showed up as a dark mesh.
+ */
+static constexpr std::string_view InvisibleWallTexture = "graph/obj3d/textures/alpha";
+
 static bool loadFastScene(const res::path & file, const char * data, const char * end, Vec3f & trans) {
 	
 	// Read the scene header
@@ -771,6 +779,9 @@ static bool loadFastScene(const res::path & file, const char * data, const char 
 			
 			polygon.transval = ep->transval;
 			polygon.type = PolyType::load(ep->type);
+			if(polygon.tex && polygon.tex->m_texName == InvisibleWallTexture) {
+				polygon.type |= POLY_NODRAW;
+			}
 			
 			for(size_t kk = 0; kk < 4; kk++) {
 				polygon.v[kk].color = Color::white.toRGBA();

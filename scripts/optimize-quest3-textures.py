@@ -520,6 +520,11 @@ def bleed_rgb_into_transparent(rgb: Image.Image, alpha: Image.Image, passes: int
     return cur_rgb
 
 
+# Completely black textures are invisible (walls that only block the way). Upscaling them left some noise in texture
+# packs, which would show up as dark dots.
+BLACK_NOISE_MAX = 32
+
+
 def prepare_image(raw_bytes: bytes, rel_stem: str, ext: str, max_size: int, opaque_threshold: float) -> tuple[Image.Image, bool, tuple[int, int]]:
     """Decode image, apply BMP color-keying if needed, optionally cap resolution, return (Image, has_alpha, orig_size)."""
     im = Image.open(io.BytesIO(raw_bytes))
@@ -554,7 +559,10 @@ def prepare_image(raw_bytes: bytes, rel_stem: str, ext: str, max_size: int, opaq
             total_pixels = rgb.width * rgb.height
             if black_count > 0 and (black_count / total_pixels) > opaque_threshold:
                 has_alpha = True
-                alpha = mx.point(lambda v: 0 if v == 0 else 255)
+                if black_count > total_pixels / 2 and mx.getextrema()[1] <= BLACK_NOISE_MAX:
+                    alpha = Image.new("L", rgb.size, 0)
+                else:
+                    alpha = mx.point(lambda v: 0 if v == 0 else 255)
                 im = Image.merge("RGBA", (*rgb.split(), alpha))
             else:
                 im = rgb
