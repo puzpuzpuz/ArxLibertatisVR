@@ -146,7 +146,7 @@ The right hand is the main hand (Options → VR settings → Main hand switches 
 | Right stick | Turn (snap or smooth: VR settings) |
 | Right stick click | Crouch (or just crouch down for real) |
 | Left stick click | Sneak on/off |
-| A | Jump; also changes level when the stairs icon shows on your left wrist |
+| A | Jump; also changes level when the stairs icon shows on your left wrist, see below |
 | B | Book (hold it to open the spell pages) |
 | X | Inventory (above your left wrist); hold it to point at objects with a beam, see below |
 | Y / Menu | Game menu (pauses the game) |
@@ -164,6 +164,12 @@ weapon. The object it selects is highlighted and its name is shown. The trigger 
 the beam: a short press takes, holding it grabs. The beam reaches 3.6 m, or 8.5 m with the Telekinesis spell (not for
 characters), like in the original game. While X is held the trigger does not start magic. A short press of X still opens
 the inventory, when you let go of it. Options → VR settings → Hold the inventory button to point turns this off.
+
+**Changing level.** Walk on into the passage or the stairs that lead to another level. The game loads the level as soon as
+you are in the passage. With Options → VR settings → Walk to change level turned off, an invisible wall stops you there
+like in the original game: press A when the stairs icon shows on your left wrist. The icon also shows after loading a game
+saved in such a passage, or if you walk straight back after arriving: press A, or step out of the passage, stop and walk
+into it again.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
 swings hit harder. A shield held up towards an attacker blocks part of the hit (the Defense skill helps; VR settings →
@@ -191,8 +197,8 @@ keyboard next to the menu.
 ## VR settings
 
 Options → VR settings: turning, snap angle or smooth speed, comfort vignette, physical shield block, improved rune
-drawing, weapon auto-hold, pointing with the inventory button, movement direction, main hand, height, throw strength,
-and the desktop view (full screen, window or off; applied after a restart).
+drawing, weapon auto-hold, pointing with the inventory button, walking to change level, movement direction, main hand,
+height, throw strength, and the desktop view (full screen, window or off; applied after a restart).
 
 More settings are in the `[vr]` section of `cfg.ini`. The OpenXR runtime is chosen with `runtime=`:
 

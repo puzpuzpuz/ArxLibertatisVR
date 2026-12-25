@@ -57,6 +57,15 @@ namespace fs { class path; }
 
 void ARX_CHANGELEVEL_Change(AreaId area, std::string_view target, float angle);
 
+/*!
+ * Check if the player is in a zone that leads to another level and walked there, call this every frame.
+ *
+ * The zone that leads back to the previous level does not count until the player stopped outside of it: some levels
+ * start next to that zone or facing it, and the player usually still walks when arriving. The same goes for the zone
+ * in which a saved game was made.
+ */
+[[nodiscard]] bool hasWalkedIntoNextLevel();
+
 bool ARX_CHANGELEVEL_GetInfo(const fs::path & savefile, std::string & name, float & version, AreaId & level);
 
 bool ARX_CHANGELEVEL_StartNew();

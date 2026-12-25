@@ -1322,9 +1322,16 @@ void ArxGame::doFrame() {
 		DANAE_StartNewQuest();
 	}
 
+	bool walkedIntoNextLevel = false;
+	#if ARX_HAVE_OPENXR
+	walkedIntoNextLevel = hasWalkedIntoNextLevel()
+	                      && g_vr && config.vr.walkToChangeLevel && ARXmenu.mode() == Mode_InGame;
+	#endif
+
 	// Are we being teleported ?
 	if(g_teleportToArea && CHANGE_LEVEL_ICON != NoChangeLevel
 	   && (CHANGE_LEVEL_ICON == ChangeLevelNow
+	       || walkedIntoNextLevel
 	       || config.input.quickLevelTransition == ChangeLevelImmediately
 	       || (config.input.quickLevelTransition == JumpToChangeLevel
 	           && GInput->actionPressed(CONTROLS_CUST_JUMP)))) {

@@ -324,11 +324,35 @@ void currentSavedGameRemoveEntity(std::string_view idString) {
 	}
 }
 
+//! The entity controlling the zone that walking into does not change the level for now, see hasWalkedIntoNextLevel()
+static std::string g_arrivalZoneController;
+
+bool hasWalkedIntoNextLevel() {
+	
+	const Zone * zone = entities.player()->inzone;
+	
+	if(!g_arrivalZoneController.empty()) {
+		if(zone && zone->controled == g_arrivalZoneController) {
+			return false;
+		}
+		constexpr PlayerMovement walking = PLAYER_MOVE_WALK_FORWARD | PLAYER_MOVE_WALK_BACKWARD
+		                                   | PLAYER_MOVE_STRAFE_LEFT | PLAYER_MOVE_STRAFE_RIGHT;
+		if(!(player.m_currentMovement & walking)) {
+			g_arrivalZoneController.clear();
+		}
+	}
+	
+	return g_teleportToArea && CHANGE_LEVEL_ICON != NoChangeLevel && zone && !zone->controled.empty();
+}
+
 void ARX_CHANGELEVEL_Change(AreaId area, std::string_view target, float angle) {
 	
 	arx_assume(area);
 	
 	LogDebug("ARX_CHANGELEVEL_Change " << area << " " << target << " " << angle);
+	
+	// The marker the player arrives at also controls the zone leading back
+	g_arrivalZoneController = target;
 	
 	// not changing level, just teleported
 	if(area == g_currentArea) {
@@ -2645,6 +2669,9 @@ void ARX_CHANGELEVEL_Load(const fs::path & savefile) {
 	progressBarAdvance(2.f);
 	LoadLevelScreen();
 	ARX_CHANGELEVEL_PopLevel(AreaId(pld.level), false);
+	
+	const Zone * zone = findPlayerZone();
+	g_arrivalZoneController = zone ? zone->controled : std::string();
 	
 	BLOCK_PLAYER_CONTROLS = false;
 	player.Interface &= ~INTER_COMBATMODE;

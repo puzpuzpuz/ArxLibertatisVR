@@ -1945,6 +1945,17 @@ public:
 		}
 
 		{
+			std::string_view label = getLocalised("system_menus_options_vr_walk_to_change_level", "Walk to change level");
+			auto cb = std::make_unique<CheckboxWidget>(checkboxSize(), hFontMenu, label);
+			cb->setChecked(config.vr.walkToChangeLevel);
+			cb->stateChanged = [](bool checked) {
+				config.vr.walkToChangeLevel = checked;
+				initLocalisation(); // The tutorial tells how to change the level, see getVRLocalisation
+			};
+			addCenter(std::move(cb));
+		}
+
+		{
 			std::string_view label = getLocalised("system_menus_options_vr_movement", "Move towards");
 			auto cb = std::make_unique<CycleTextWidget>(sliderSize(), hFontMenu, label);
 			cb->addEntry(getLocalised("system_menus_options_vr_movement_head", "Head"));

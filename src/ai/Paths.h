@@ -155,6 +155,9 @@ long ARX_PATH_IsPosInZone(const Zone * ap, Vec3f pos);
 void ARX_PATH_ClearAllUsePath();
 void ARX_PATH_ReleaseAllPath();
 Zone * getZoneByName(std::string_view name);
+
+//! Find the zone the player is in now: Entity::inzone is only known after the next update, for example after loading
+[[nodiscard]] Zone * findPlayerZone();
 const Path * getPathByName(std::string_view name);
 void ARX_PATH_ClearAllControled();
 void ARX_PATH_ComputeAllBoundingBoxes();

@@ -291,6 +291,9 @@ public:
 		//! The drawn weapon stays in the hand, otherwise only while the grip is held: letting go puts it away
 		bool weaponAutoHold;
 		
+		//! Walking into a passage to another level changes the level, without jumping there (see hasWalkedIntoNextLevel)
+		bool walkToChangeLevel;
+		
 		//! Show the in-game HUD panel (otherwise only open interfaces are shown)
 		bool showHud;
 		//! Draw the in-world hand ray for debugging

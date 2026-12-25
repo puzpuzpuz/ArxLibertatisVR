@@ -130,6 +130,12 @@ string="To draw your weapon, reach over your shoulder and press the grip. Keep t
 string="Let go of the grip to put your weapon away.*Point at a dead body and press the right grip to open its inventory."
 )";
 
+// With the walk to change level setting, replacing the texts above
+const std::string_view g_englishWalkToChangeLevel = R"(
+[system_tutorial_16]
+string="To change level, just walk on into the passage or up and down the stairs."
+)";
+
 } // anonymous namespace
 
 std::string_view getVRLocalisation(std::string_view language) {
@@ -137,9 +143,13 @@ std::string_view getVRLocalisation(std::string_view language) {
 	if(language != "english" || config.vr.keyboardMouse) {
 		return std::string_view();
 	}
+	static std::string texts;
+	texts = g_english;
 	if(!config.vr.weaponAutoHold) {
-		static const std::string weaponGrip = std::string(g_english) + std::string(g_englishWeaponGrip);
-		return weaponGrip;
+		texts += g_englishWeaponGrip;
 	}
-	return g_english;
+	if(config.vr.walkToChangeLevel) {
+		texts += g_englishWalkToChangeLevel;
+	}
+	return texts;
 }
