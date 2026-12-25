@@ -111,6 +111,15 @@ bool isVRGrabbing();
 bool isVROffHandGrabbing();
 
 /*!
+ * Put the items in the hands into the inventory, before changing level: they would stay in the old one. If there is no
+ * space, one of them is carried into the next level like the game's dragged item, see putDownVRCarriedItem().
+ */
+void storeVRHeldItems();
+
+//! After changing level: put the dragged item down in front of the player, its position is still from the old level
+void putDownVRCarriedItem();
+
+/*!
  * Let go of everything without touching the entities, when the level is cleared (loading a save, changing level):
  * the entity handles of the grabs are not valid afterwards
  */

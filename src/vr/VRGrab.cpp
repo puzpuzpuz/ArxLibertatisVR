@@ -1374,6 +1374,36 @@ bool isVRGrabbingDirectly() {
 	return hand.state != GrabNone && hand.direct;
 }
 
+void storeVRHeldItems() {
+	
+	if(!g_vr || !isVRMotionControlled()) {
+		return;
+	}
+	
+	for(VRHand handId : { grabMainHand(), grabOffHand() }) {
+		Entity * entity = getVRHeldEntity(handId);
+		if(!entity || entity == g_draggedEntity || storeEntity(handId, *entity, false)) {
+			continue;
+		}
+		if(canStore(*entity) && !g_draggedEntity) {
+			g_hands[handId].resetGrab();
+			setDraggedEntity(entity);
+		}
+	}
+	
+	// After the hands: this lets go of what the main hand holds. Stays dragged if there is no space.
+	if(g_draggedEntity) {
+		storeEntity(grabMainHand(), *g_draggedEntity, true);
+	}
+	
+}
+
+void putDownVRCarriedItem() {
+	if(g_vr && isVRMotionControlled() && g_draggedEntity) {
+		PutInFrontOfPlayer(g_draggedEntity);
+	}
+}
+
 void resetVRGrabs() {
 	for(GrabHand & hand : g_hands) {
 		hand.resetGrab();

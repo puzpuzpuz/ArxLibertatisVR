@@ -79,6 +79,7 @@ extern res::path LastLoadedScene;
 
 extern AreaId g_teleportToArea;
 extern std::string TELEPORT_TO_POSITION;
+extern std::string g_teleportIssuer; //!< Id of the entity whose script asked for the teleport to \ref g_teleportToArea
 
 extern float PULSATE;
 
