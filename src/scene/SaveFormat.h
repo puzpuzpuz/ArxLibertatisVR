@@ -420,7 +420,8 @@ struct ARX_CHANGELEVEL_PLAYER {
 	s32 Nb_Mapmarkers;
 	SavedVec3 LAST_VALID_POS;
 	char draggedEntity[SIZE_ID];
-	s32 padding[237];
+	s32 padding[236];
+	s32 blockedPassage; // VR: 1 + area to which walking into a passage does not lead for now, 0 for none
 	
 };
 

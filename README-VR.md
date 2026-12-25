@@ -168,7 +168,7 @@ the inventory, when you let go of it. Options → VR settings → Hold the inven
 **Changing level.** Walk on into the passage or the stairs that lead to another level. The game loads the level as soon as
 you are in the passage. Until you have gone a few meters into the new level, the passage back only shows the stairs icon on
 your left wrist: press A, or step back out of it, stop and walk into it again. The same goes for a game saved in such a
-passage. Objects in your hands go into the inventory when the level changes.
+passage or right after arriving. Objects in your hands go into the inventory when the level changes.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
 swings hit harder. A shield held up towards an attacker blocks part of the hit (the Defense skill helps; VR settings →
