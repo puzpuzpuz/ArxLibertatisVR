@@ -116,10 +116,21 @@ public:
 	 * Wait for and begin the next frame and locate the eye views.
 	 * endFrame() must be called after this returns, even if it returns false.
 	 *
+	 * \param loading a frame for the loading screen: the controllers are not read, as handling them needs a loaded level
+	 *
 	 * \return true if the application should render the eye images this frame
 	 */
-	bool beginFrame();
+	bool beginFrame(bool loading = false);
 	void endFrame();
+	
+	/*!
+	 * Begin a frame that only shows the loading screen, drawn between this and endLoadingFrame()
+	 *
+	 * For frames while a level is loaded, outside of the usual ones. The runtime keeps showing the last frame until the
+	 * next one, in the same place in front of the user.
+	 */
+	void beginLoadingFrame(const Vec2i & windowSize);
+	void endLoadingFrame(const Vec2i & windowSize);
 
 private:
 
@@ -421,6 +432,7 @@ public:
 
 private:
 	bool m_lastFrameStereo; // The last frame showed the game world
+	bool m_loading = false; // The last frame showed the loading screen
 	bool m_imageRectFromTop; // Quad layer image rectangles count from the top of the image (Meta runtime)
 	float m_triggerHoldTime;
 	Vec2s m_clickPosition;

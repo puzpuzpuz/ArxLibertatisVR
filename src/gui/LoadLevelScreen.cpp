@@ -31,6 +31,12 @@
 #include "graphics/data/TextureContainer.h"
 #include "window/RenderWindow.h"
 
+#include "Configure.h"
+
+#if ARX_HAVE_OPENXR
+#include "vr/VRSystem.h"
+#endif
+
 static float PROGRESS_BAR_TOTAL = 0;
 static float PROGRESS_BAR_COUNT = 0;
 static float OLD_PROGRESS_BAR_COUNT = 0;
@@ -64,10 +70,28 @@ void LoadLevelScreen(AreaId area ) {
 	
 	static PlatformInstant last_progress_bar_update = platform::getTime();
 	
-	// only update if time since last update to progress bar > 16ms
+	PlatformDuration interval = 16ms;
+	
+	#if ARX_HAVE_OPENXR
+	// Nobody sees the window in VR: show the loading screen in the headset, unless a frame is already being drawn
+	const bool showInVR = g_vr && g_vr->hasSession() && !g_vr->isFrameActive();
+	if(showInVR) {
+		// Each VR frame waits for the display, don't spend much of the loading time on that
+		interval = 100ms;
+	}
+	#endif
+	
+	// only update if time since last update to progress bar > interval
 	// and progress bar's value has actually changed
 	PlatformInstant now = platform::getTime();
-	if(now - last_progress_bar_update > 16ms && OLD_PROGRESS_BAR_COUNT != PROGRESS_BAR_COUNT) {
+	if(now - last_progress_bar_update > interval && OLD_PROGRESS_BAR_COUNT != PROGRESS_BAR_COUNT) {
+		
+		#if ARX_HAVE_OPENXR
+		const Vec2i windowSize = mainApp->getWindow()->getSize();
+		if(showInVR) {
+			g_vr->beginLoadingFrame(windowSize);
+		}
+		#endif
 		
 		UseTextureState textureState(TextureStage::FilterLinear, TextureStage::WrapClamp);
 		
@@ -114,10 +138,16 @@ void LoadLevelScreen(AreaId area ) {
 			EERIEDrawBitmap_uv(Rectf(pos, size.x, size.y), 0.f, pbar, Color::white, 0.f, 0.f, ratio, 1.f);
 		}
 		
+		#if ARX_HAVE_OPENXR
+		if(showInVR) {
+			g_vr->endLoadingFrame(windowSize);
+		}
+		#endif
+		
 		mainApp->getWindow()->showFrame();
 		
 		OLD_PROGRESS_BAR_COUNT = PROGRESS_BAR_COUNT;
-		last_progress_bar_update = now;
+		last_progress_bar_update = platform::getTime();
 	}
 }
 

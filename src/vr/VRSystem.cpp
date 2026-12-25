@@ -1392,7 +1392,7 @@ void VRSystem::handleSessionStateChange(XrSessionState state) {
 
 }
 
-bool VRSystem::beginFrame() {
+bool VRSystem::beginFrame(bool loading) {
 
 	arx_assert(!m_frameActive);
 
@@ -1404,6 +1404,11 @@ bool VRSystem::beginFrame() {
 	m_uiSubmitted = false;
 	m_uiRendered = false;
 	m_uiPanels.clear();
+
+	if(loading && !m_loading) {
+		m_uiPlaced = false; // The loading screen appears in front of the user
+	}
+	m_loading = loading;
 
 	if(!m_sessionRunning) {
 		return false;
@@ -1443,6 +1448,11 @@ bool VRSystem::beginFrame() {
 		m_displayTimeFixed = false;
 	}
 
+	if(loading) {
+		m_shouldRender = m_frameState.shouldRender && locateViews(now);
+		return m_shouldRender;
+	}
+
 	// Controllers are read for every frame, also when nothing is rendered
 	m_input.update(m_displayTime, m_stageSpace, config.vr.keyboardMouse);
 	// The hand motion first: the pointer checks whether the main hand touches an object (see VRGrab)
@@ -1458,6 +1468,24 @@ bool VRSystem::beginFrame() {
 
 	m_shouldRender = true;
 	return true;
+}
+
+void VRSystem::beginLoadingFrame(const Vec2i & windowSize) {
+	beginFrame(true);
+	beginUIRender(windowSize);
+}
+
+void VRSystem::endLoadingFrame(const Vec2i & windowSize) {
+
+	// For the controllers the frame after loading follows the one before: the loading screen is not to be clicked
+	const bool lastFrameStereo = m_lastFrameStereo;
+
+	endUIRender(windowSize, false);
+	endFrame();
+
+	m_lastFrameStereo = lastFrameStereo;
+	m_visiblePanels.clear();
+
 }
 
 void VRSystem::updatePresence(bool headsetLocated, XrTime now) {
