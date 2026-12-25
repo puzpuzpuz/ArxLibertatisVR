@@ -147,8 +147,8 @@ The right hand is the main hand (Options → VR settings → Main hand switches 
 | Right stick click | Crouch (or just crouch down for real) |
 | Left stick click | Sneak on/off |
 | A | Jump; also changes level when the stairs icon shows on your left wrist, see below |
-| B | Book (hold it to open the spell pages) |
-| X | Inventory (above your left wrist); hold it to point at objects with a beam, see below |
+| B | Book (hold it to open the spell pages); closes the inventory |
+| X | Inventory (above your left wrist); closes the book; hold it to point at objects with a beam, see below |
 | Y / Menu | Game menu (pauses the game) |
 | Right trigger | Click what you point at; in the world, tap it to enter magic mode |
 | Right grip | Activate what you point at: doors, levers, talking, looting dead bodies |

@@ -136,6 +136,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #if ARX_HAVE_OPENXR
 #include "core/Config.h"
+#include "vr/VRCamera.h"
 #include "vr/VRControls.h"
 #endif
 
@@ -1264,7 +1265,15 @@ void ARX_PLAYER_Manage_Visual() {
 		}
 	}
 	
-	ComputeVVPos(io);
+	#if ARX_HAVE_OPENXR
+	if(isVRActive()) {
+		// The body stays below the view on steps: both follow the player with the same delay
+		io->_npcdata->vvpos = io->pos.y + (getVRViewPosition().y - player.pos.y);
+	} else
+	#endif
+	{
+		ComputeVVPos(io);
+	}
 	io->pos.y = io->_npcdata->vvpos;
 	
 	if(!(player.m_currentMovement & PLAYER_CROUCH) && player.physics.cyl.height > -150.f) {

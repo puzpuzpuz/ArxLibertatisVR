@@ -33,6 +33,7 @@
 #include "gui/Dragging.h"
 #include "gui/Hud.h"
 #include "gui/Interface.h"
+#include "gui/book/Book.h"
 #include "gui/hud/HudCommon.h"
 #include "gui/hud/PlayerInventory.h"
 #include "input/Input.h"
@@ -447,6 +448,12 @@ void SecondaryInventoryHud::open(Entity * container) {
 			m_open = false;
 			return;
 		}
+		
+		#if ARX_HAVE_OPENXR
+		if(isVRMotionControlled()) {
+			g_playerBook.close(); // VR: it covers the inventories, see ArxGame::managePlayerControls
+		}
+		#endif
 		
 		if(player.Interface & INTER_COMBATMODE) {
 			#if ARX_HAVE_OPENXR

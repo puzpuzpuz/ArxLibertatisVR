@@ -51,6 +51,12 @@ void resetVRTracking();
 //! player model is animated (its hands use it, the camera of the frame is prepared later)
 void syncVRTrackingToPlayer();
 
+//! Let the height of the view follow the player, once per frame after all movement (see vr::ViewHeight)
+void updateVRViewHeight();
+
+//! \return the position of the player (like player.pos) with the height that the view and the player model have
+[[nodiscard]] Vec3f getVRViewPosition();
+
 //! Estimate physical body movement from the current head and hands, once per tracked frame.
 //! Apply the returned world displacement through collision before posing the body or preparing the camera.
 Vec3f takeVRRoomScaleMovement();

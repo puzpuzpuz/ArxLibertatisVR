@@ -1433,6 +1433,7 @@ void applyVRRoomScale() {
 		}
 	}
 	// Both hands and torso now use this frame's poses and the collision-resolved root.
+	updateVRViewHeight();
 	syncVRTrackingToPlayer();
 	
 	/*
