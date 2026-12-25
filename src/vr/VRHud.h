@@ -44,7 +44,7 @@ struct VRHudAreas {
 	Rect equipment; //!< Damaged equipment icons (weapon and armor status)
 	Rect stealth;   //!< Stealth icon, while hidden (shown in the lower left of the view)
 	Rect levelUp;   //!< Level up icon, while there are points to allocate
-	Rect changeLevel; //!< Stairs icon, while the player can change level (by jumping)
+	Rect changeLevel; //!< Stairs icon, while the player can change level by jumping (see hasWalkedIntoNextLevel)
 	Rect inventory; //!< Player inventory, while open
 	Rect map;       //!< Mini map
 	Rect runes;     //!< Runes of the spell being drawn (main hand wrist)

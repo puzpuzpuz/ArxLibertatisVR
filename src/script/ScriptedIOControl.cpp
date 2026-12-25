@@ -530,6 +530,7 @@ public:
 				
 				g_teleportToArea = AreaId(u32(level));
 				TELEPORT_TO_POSITION = target;
+				g_teleportIssuer = context.getEntity() ? context.getEntity()->idString() : std::string();
 				
 				if(angle == -1) {
 					TELEPORT_TO_ANGLE = static_cast<long>(player.angle.getYaw());

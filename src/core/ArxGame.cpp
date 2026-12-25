@@ -840,6 +840,7 @@ bool ArxGame::initGame()
 	LogDebug("LSV Init");
 	g_teleportToArea = { };
 	TELEPORT_TO_POSITION.clear();
+	g_teleportIssuer.clear();
 	LogDebug("Mset");
 	
 	LogDebug("AnimManager Init");
@@ -1322,9 +1323,15 @@ void ArxGame::doFrame() {
 		DANAE_StartNewQuest();
 	}
 
+	bool walkedIntoNextLevel = false;
+	#if ARX_HAVE_OPENXR
+	walkedIntoNextLevel = g_vr && ARXmenu.mode() == Mode_InGame && hasWalkedIntoNextLevel();
+	#endif
+
 	// Are we being teleported ?
 	if(g_teleportToArea && CHANGE_LEVEL_ICON != NoChangeLevel
 	   && (CHANGE_LEVEL_ICON == ChangeLevelNow
+	       || walkedIntoNextLevel
 	       || config.input.quickLevelTransition == ChangeLevelImmediately
 	       || (config.input.quickLevelTransition == JumpToChangeLevel
 	           && GInput->actionPressed(CONTROLS_CUST_JUMP)))) {
@@ -1335,6 +1342,7 @@ void ArxGame::doFrame() {
 		ARX_CHANGELEVEL_Change(g_teleportToArea, TELEPORT_TO_POSITION, float(TELEPORT_TO_ANGLE));
 		g_teleportToArea = { };
 		TELEPORT_TO_POSITION.clear();
+		g_teleportIssuer.clear();
 	}
 
 	if(LOADQUEST_SLOT != SavegameHandle() && LOADQUEST_SLOT.handleData() < long(savegames.size())) {

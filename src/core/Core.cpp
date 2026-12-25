@@ -190,6 +190,7 @@ Vec3f LastValidPlayerPos;
 // START - Information for Player Teleport between/in Levels-------------------------------------
 AreaId g_teleportToArea;
 std::string TELEPORT_TO_POSITION;
+std::string g_teleportIssuer;
 long TELEPORT_TO_ANGLE;
 // END -   Information for Player Teleport between/in Levels---------------------------------------
 res::path LastLoadedScene;

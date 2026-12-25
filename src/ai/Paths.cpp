@@ -142,7 +142,7 @@ static Zone * ARX_PATH_CheckInZone(Entity * io) {
 	return ARX_PATH_CheckInZone(GetItemWorldPosition(io));
 }
 
-static Zone * ARX_PATH_CheckPlayerInZone() {
+Zone * findPlayerZone() {
 	return ARX_PATH_CheckInZone(player.pos + Vec3f(0.f, 160.f, 0.f));
 }
 
@@ -226,13 +226,14 @@ void ARX_PATH_UpdateAllZoneInOutInside() {
 
 	// player check*************************************************
 	{
-		Zone * current = ARX_PATH_CheckPlayerInZone();
+		Zone * current = findPlayerZone();
 		Zone * last = entities.player()->inzone;
 
 		if(current != last) {
 			
 			if(last) {
 				CHANGE_LEVEL_ICON = NoChangeLevel;
+				g_teleportIssuer.clear();
 				EntityLeavingLastZone(entities.player(), last);
 			}
 			

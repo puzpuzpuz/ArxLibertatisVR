@@ -146,7 +146,7 @@ The right hand is the main hand (Options → VR settings → Main hand switches 
 | Right stick | Turn (snap or smooth: VR settings) |
 | Right stick click | Crouch (or just crouch down for real) |
 | Left stick click | Sneak on/off |
-| A | Jump; also changes level when the stairs icon shows on your left wrist |
+| A | Jump; also changes level when the stairs icon shows on your left wrist, see below |
 | B | Book (hold it to open the spell pages) |
 | X | Inventory (above your left wrist); hold it to point at objects with a beam, see below |
 | Y / Menu | Game menu (pauses the game) |
@@ -164,6 +164,11 @@ weapon. The object it selects is highlighted and its name is shown. The trigger 
 the beam: a short press takes, holding it grabs. The beam reaches 3.6 m, or 8.5 m with the Telekinesis spell (not for
 characters), like in the original game. While X is held the trigger does not start magic. A short press of X still opens
 the inventory, when you let go of it. Options → VR settings → Hold the inventory button to point turns this off.
+
+**Changing level.** Walk on into the passage or the stairs that lead to another level. The game loads the level as soon as
+you are in the passage. Until you have gone a few meters into the new level, the passage back only shows the stairs icon on
+your left wrist: press A, or step back out of it, stop and walk into it again. The same goes for a game saved in such a
+passage or right after arriving. Objects in your hands go into the inventory when the level changes.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
 swings hit harder. A shield held up towards an attacker blocks part of the hit (the Defense skill helps; VR settings →

@@ -58,6 +58,8 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #include "audio/Audio.h"
 
+#include "cinematic/CinematicController.h"
+
 #include "core/Config.h"
 #include "core/Core.h"
 #include "core/GameTime.h"
@@ -75,6 +77,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "game/magic/Precast.h"
 #include "game/spell/Cheat.h"
 
+#include "gui/CinematicBorder.h"
 #include "gui/Dragging.h"
 #include "gui/LoadLevelScreen.h"
 #include "gui/MiniMap.h"
@@ -121,6 +124,8 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #if ARX_HAVE_OPENXR
 #include "vr/VRControls.h"
+#include "vr/VRGrab.h"
+#include "vr/VRSystem.h"
 #endif
 
 
@@ -271,7 +276,23 @@ static bool openCurrentSavedGameFile() {
 	return true;
 }
 
+//! Passages that walking into does not change the level for now, see hasWalkedIntoNextLevel()
+struct BlockedPassage {
+	
+	AreaId area; //!< Where they lead to: the marker at which the player arrives is not always the one of the way back
+	Vec3f start = Vec3f(0.f); //!< Where the player was when they were blocked
+	Vec3f entrance = Vec3f(0.f); //!< Where the player first got into one of them, the start if they were blocked there
+	bool entered = false; //!< The entrance is known
+	bool leftBehind = false; //!< The player went away from them, into the level
+	
+};
+
+static BlockedPassage g_blockedPassage;
+
 bool ARX_CHANGELEVEL_StartNew() {
+	
+	g_blockedPassage = { };
+	g_teleportIssuer.clear();
 	
 	g_currentPlathrough.startTime = std::time(nullptr);
 	g_currentPlathrough.uniqueId = Random::get(u64(1), std::numeric_limits<u64>::max());
@@ -324,11 +345,73 @@ void currentSavedGameRemoveEntity(std::string_view idString) {
 	}
 }
 
+bool hasWalkedIntoNextLevel() {
+	
+	// The zone must be the one that asked for the teleport: NPCs and items trigger some of them too, and a script timer
+	// may ask only after the player left. The icon then stays while the player is in the zone of something else.
+	const Zone * zone = entities.player()->inzone;
+	const bool inPassage = zone && !zone->controled.empty() && zone->controled == g_teleportIssuer
+	                       && g_teleportToArea && CHANGE_LEVEL_ICON != NoChangeLevel;
+	
+	// Real steps still move the player while a script has the controls
+	if(inPassage && (BLOCK_PLAYER_CONTROLS || cinematicBorder.isActive() || !cinematicIsStopped())) {
+		if(g_blockedPassage.area != g_teleportToArea) {
+			g_blockedPassage = { g_teleportToArea, player.pos, player.pos, true };
+		}
+	}
+	
+	if(BlockedPassage & blocked = g_blockedPassage; blocked.area) {
+		
+		if(inPassage && g_teleportToArea == blocked.area) {
+			if(!blocked.entered) {
+				blocked.entered = true;
+				blocked.entrance = player.pos;
+			}
+			blocked.leftBehind = false;
+			return false;
+		}
+		
+		// Not Entity::inzone, which is not known yet in the first frame after loading
+		const Zone * current = findPlayerZone();
+		if(!current || current->controled.empty() || current->controled != g_teleportIssuer) {
+			
+			if(!blocked.entered) {
+				// Most levels start less than this from the way back: standing still there is not enough
+				constexpr float AwayDistance = 500.f;
+				blocked.leftBehind = blocked.leftBehind || fartherThan(player.pos, blocked.start, AwayDistance);
+			} else {
+				// Many passages go on behind the zone, up to the invisible wall: coming back from there is no walking in
+				constexpr float Tolerance = 50.f;
+				const Vec3f inwards = blocked.entrance - blocked.start;
+				const bool steppedBack = glm::dot(player.pos - blocked.entrance, inwards)
+				                         <= Tolerance * glm::length(inwards);
+				// The level can also be on that side, if the player started in or next to the zone. The passages end up to
+				// 6.1 m from where the player gets into them (measured in 34 of 48).
+				constexpr float BeyondPassageDistance = 1000.f;
+				blocked.leftBehind = blocked.leftBehind || steppedBack
+				                     || fartherThan(player.pos, blocked.entrance, BeyondPassageDistance);
+			}
+			
+			constexpr PlayerMovement walking = PLAYER_MOVE_WALK_FORWARD | PLAYER_MOVE_WALK_BACKWARD
+			                                   | PLAYER_MOVE_STRAFE_LEFT | PLAYER_MOVE_STRAFE_RIGHT;
+			if(blocked.leftBehind && !(player.m_currentMovement & walking)) {
+				blocked = { };
+			}
+			
+		}
+		
+	}
+	
+	return inPassage;
+}
+
 void ARX_CHANGELEVEL_Change(AreaId area, std::string_view target, float angle) {
 	
 	arx_assume(area);
 	
 	LogDebug("ARX_CHANGELEVEL_Change " << area << " " << target << " " << angle);
+	
+	const AreaId previousArea = g_currentArea;
 	
 	// not changing level, just teleported
 	if(area == g_currentArea) {
@@ -337,8 +420,13 @@ void ARX_CHANGELEVEL_Change(AreaId area, std::string_view target, float angle) {
 		}
 		player.desiredangle.setYaw(angle);
 		player.angle.setYaw(angle);
+		g_blockedPassage = { previousArea, player.pos };
 		return; // nothing more to do :)
 	}
+	
+	#if ARX_HAVE_OPENXR
+	storeVRHeldItems(); // They would stay in this level
+	#endif
 	
 	progressBarSetTotal(238);
 	progressBarReset();
@@ -362,6 +450,12 @@ void ARX_CHANGELEVEL_Change(AreaId area, std::string_view target, float angle) {
 	
 	ARX_PLAYER_RectifyPosition();
 	GMOD_RESET = true;
+	
+	#if ARX_HAVE_OPENXR
+	putDownVRCarriedItem();
+	#endif
+	
+	g_blockedPassage = { previousArea, player.pos };
 	
 }
 
@@ -689,6 +783,13 @@ static bool ARX_CHANGELEVEL_Push_Player(AreaId area) {
 		g_draggedEntity->show = SHOW_FLAG_IN_SCENE; // Fallback for loading save in older versions
 		storeIdString(asp->draggedEntity, g_draggedEntity);
 	}
+	
+	#if ARX_HAVE_OPENXR
+	// Only in VR: otherwise nothing checks if the player left the passage behind
+	if(g_vr && g_blockedPassage.area && !g_blockedPassage.leftBehind) {
+		asp->blockedPassage = s32(u32(g_blockedPassage.area)) + 1;
+	}
+	#endif
 	
 	g_miniMap.save(asp->minimap, SAVED_MAX_MINIMAPS);
 	
@@ -1444,6 +1545,11 @@ static bool ARX_CHANGELEVEL_Pop_Player(std::string_view target, float angle) {
 	g_moveto = player.pos;
 	entities.player()->pos = player.basePosition();
 	player.desiredangle = player.angle;
+	
+	g_blockedPassage = { };
+	if(asp->blockedPassage > 0) {
+		g_blockedPassage = { AreaId(asp->blockedPassage - 1), player.pos };
+	}
 	
 	player.m_attribute.constitution = asp->Attribute_Constitution;
 	player.m_attribute.dexterity = asp->Attribute_Dexterity;
@@ -2645,6 +2751,16 @@ void ARX_CHANGELEVEL_Load(const fs::path & savefile) {
 	progressBarAdvance(2.f);
 	LoadLevelScreen();
 	ARX_CHANGELEVEL_PopLevel(AreaId(pld.level), false);
+	
+	// A game saved in a passage does not go on to the next level at once. For one saved after arriving in the level, the
+	// way back is still blocked (see ARX_CHANGELEVEL_Pop_Player).
+	g_teleportIssuer.clear();
+	if(CHANGE_LEVEL_ICON != NoChangeLevel) {
+		if(const Zone * zone = findPlayerZone()) {
+			g_teleportIssuer = zone->controled;
+		}
+		g_blockedPassage = { g_teleportToArea, player.pos, player.pos, true };
+	}
 	
 	BLOCK_PLAYER_CONTROLS = false;
 	player.Interface &= ~INTER_COMBATMODE;
