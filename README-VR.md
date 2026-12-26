@@ -117,7 +117,18 @@ Leave out the packs if you don't use them. The results are in `quest/cel_shading
 the same PC. The game only uses these textures while cel shading is on. `--line-width` and `--ink` change the lines,
 `--help` lists all options.
 
-### 5. Copy the textures to the headset
+### 5. Sharpen the loading screens (recommended)
+
+The pictures shown while a level loads are small, most have 320x390 pixels, and they are not in the HD packs. This script
+makes them three times larger and sharper, from the images of the game unpacked in the previous step:
+
+```
+python3 scripts/sharpen-loading-screens.py --format ktx -o quest unpacked
+```
+
+The results are also in `quest/graph`, about 38 MB. This took half a minute on the same PC.
+
+### 6. Copy the textures to the headset
 
 ```
 adb push quest/graph quest/game quest/cel_shading /sdcard/ArxLibertatis/
@@ -229,6 +240,21 @@ python3 scripts/cel-shade-textures.py --format png -o out <directory or .zip wit
 Then copy `out/cel_shading` into the data directory of the game, next to `graph`. The original textures stay as they are and
 are used again when the option is off. Without the new textures only the light, the colors, the outlines and the frames of
 the interface change.
+
+## Sharper loading screens
+
+The loading screens of the game are small images that look blurry in VR. A script makes them larger and sharper. The
+results are not included, as they are made from the artwork of the game. For Quest, see
+[Sharpen the loading screens](#5-sharpen-the-loading-screens-recommended). For the desktop, unpack the images of the game
+with `arxunpak` and run the script, which needs Python with Pillow, numpy and OpenCV (`opencv-python-headless`):
+
+```
+arxunpak -o unpacked "/path/to/Arx Fatalis/data.pak" "/path/to/Arx Fatalis/data2.pak"
+python3 scripts/sharpen-loading-screens.py --format png -o out unpacked
+```
+
+Then copy `out/graph` into the data directory of the game. To go back to the original loading screens, delete the copied
+`.png` files.
 
 ## Known issues
 
