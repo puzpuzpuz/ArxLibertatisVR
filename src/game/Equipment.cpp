@@ -107,6 +107,11 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #if ARX_HAVE_OPENXR
 #include "vr/VRCombat.h"
 #include "vr/VRControls.h"
+#else
+//! There is no weapon held in VR in builds without VR
+static bool getVRBladeSweep(Vec3f (& /* base */)[2], Vec3f (& /* tip */)[2]) {
+	return false;
+}
 #endif
 
 
@@ -572,6 +577,11 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 	
 	float chance = 100.f - (ac - attack);
 	if(Random::getf(0.f, 100.f) > chance) {
+		#if ARX_HAVE_OPENXR
+		if(io_source == entities.player()) {
+			logVRHit(*io_target, ratioaim, 0.f);
+		}
+		#endif
 		return 0.f;
 	}
 
@@ -613,6 +623,11 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 			io_target->forcedmove += ppos * -dmgs;
 			
 			Vec3f * targetPosition = position ? position : &io_target->pos;
+			#if ARX_HAVE_OPENXR
+			if(io_source == entities.player()) {
+				logVRHit(*io_target, ratioaim, dmgs); // Before the damage: a script can destroy the dead NPC
+			}
+			#endif
 			damageNpc(*io_target, dmgs, io_source, nullptr, type, targetPosition);
 		}
 	}
@@ -880,6 +895,25 @@ bool findBladeContact(const Entity & target, const Vec3f (&base)[2], const Vec3f
 }
 
 } // anonymous namespace
+
+bool isVRBladeInNPC() {
+	
+	Vec3f base[2];
+	Vec3f tip[2];
+	if(!getVRBladeSweep(base, tip)) {
+		return false;
+	}
+	
+	for(const Entity & npc : entities.inScene(IO_NPC)) {
+		BladeContact contact;
+		if(npc != *entities.player() && npc.obj && (npc.gameFlags & GFLAG_ISINTREATZONE)
+		   && closerThan(npc.pos, base[1], 400.f) && findBladeContact(npc, base, tip, contact)) {
+			return true;
+		}
+	}
+	
+	return false;
+}
 
 // flags & 1 = blood spawn only
 bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ratioaim, long flags, EntityHandle targ) {

@@ -122,6 +122,8 @@ float getEquipmentBaseModifier(EquipmentModifierType modifier, bool relative = f
 float getEquipmentModifier(EquipmentModifierType modifier, float baseval);
 
 bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ratioaim, long flags, EntityHandle targ = EntityHandle());
+//! \return true if the blade of the weapon held in VR touches an NPC (always false without VR)
+[[nodiscard]] bool isVRBladeInNPC();
 void ARX_EQUIPMENT_RecreatePlayerMesh();
 Entity * getWeapon(Entity & entity) noexcept;
 std::string_view getWeaponMaterial(Entity & entity) noexcept;

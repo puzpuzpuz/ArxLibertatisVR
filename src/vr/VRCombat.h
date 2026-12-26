@@ -31,7 +31,8 @@ struct TransformInfo;
  *
  * A swing starts when the weapon tip (or the fist) moves fast enough, measured from the controller in the tracking
  * space so walking and turning do not count. During a swing the game's hit check runs every frame with the damage
- * scaled by the speed. One swing damages a target once.
+ * scaled by the speed. One swing damages a target once, and how heavy the hit can be depends on the hits before (see
+ * VRSwing.h).
  *
  * Archery: the hand without the bow takes an arrow near the bow, holding its trigger draws the string by pulling the
  * hand back, releasing it shoots along the line from that hand through the bow.
@@ -91,6 +92,15 @@ void hangVRTorchOnBelt();
 
 //! Swing detection and hit checks, in place of ManageCombatModeAnimations - once per frame in combat mode
 void updateVRCombat();
+
+/*!
+ * Write a hit of the player on an NPC to the log, with the swing it came from, to tune the damage. Does nothing without VR.
+ * Call it before the damage is done.
+ *
+ * \param ratio  The strike ratio used for the damage
+ * \param damage 0 if the hit missed
+ */
+void logVRHit(const Entity & target, float ratio, float damage);
 
 //! Forget the held torch and the archery state when the level is cleared (loading a save, changing level)
 void resetVRCombatLevelState();
