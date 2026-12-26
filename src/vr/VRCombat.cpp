@@ -73,6 +73,12 @@ vr::PullBack g_pullBack;
 vr::StrikeRecovery g_recovery;
 XrTime g_poseTime = 0; // Of the controller poses in the last frame
 bool g_weaponWasDrawn = false; // In the last frame: the swings are those of the weapon tip, not of the fists
+EntityHandle g_drawnWeapon;    // Weapon tracked in the last frame
+VRHand g_drawnHand = VRHandCount; // Hand holding the weapon in the last frame
+
+float getWeaponStrikeTime() {
+	return vr::StrikeRecovery::WeaponStrikeTime + toS(player.Full_AimTime);
+}
 
 //! The swing of the last strike, for the log
 struct StrikeInfo {
@@ -321,7 +327,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	if(ARX_EQUIPMENT_Strike_Check(&io, &weapon, player.m_strikeAimRatio, swing.hit ? 1 : 0) && !swing.hit) {
 		swing.hit = true;
 		g_pullBack.strike(motion);
-		g_recovery.strike(player.m_strikeAimRatio);
+		g_recovery.strike(player.m_strikeAimRatio, getWeaponStrikeTime());
 		landStrike(io, hand);
 	}
 
@@ -367,7 +373,7 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 	}
 
 	swing.hit = true;
-	g_recovery.strike(ratio);
+	g_recovery.strike(ratio, vr::StrikeRecovery::PunchTime);
 	ParticleSparkSpawnContinous(position, unsigned(damage), Color3f(0.45f, 0.1f, 0.f).toRGB());
 	if(target) {
 		ARX_SOUND_PlayCollision(target->material, material, 1.f, 1.f, position, nullptr);
@@ -388,6 +394,11 @@ void updateHeldItemSwing(Entity & io, VRHand hand, Entity & item, float dt) {
 	EntityHandle npc;
 	Vec3f position;
 	bool touched = physics::takeHeldItemNpcHit(item, npc, position); // Taken every frame: no old hits later
+
+	if(!state.grip.valid) {
+		swing = Swing();
+		return;
+	}
 
 	if(updateSwing(swing, state.grip.position, dt)) {
 		startStrike(io, WEAPON_BARE, hand);
@@ -972,6 +983,9 @@ void updateMagicGlow(const Entity & io) {
 void resetVRCombatLevelState() {
 	g_archery = Archery();
 	g_recovery.reset();
+	g_weaponWasDrawn = false;
+	g_drawnWeapon = EntityHandle();
+	g_drawnHand = VRHandCount;
 	g_heldTorch = EntityHandle();
 	g_torchHand = VRHandCount;
 	g_torchStowArmed = false;
@@ -1267,12 +1281,15 @@ void updateVRCombat() {
 	// The fists punch whenever no weapon is drawn: without a weapon, or with it (or a bow) in its sheath. A weapon kept
 	// in the hand that does not cast strikes while casting (user request, see leaveVRCombatModeForMagic).
 	bool drawn = ((player.Interface & INTER_COMBATMODE) || isVRWeaponKeptForMagic()) && type != WEAPON_BARE;
-	g_recovery.update(dt, drawn ? vr::StrikeRecovery::WeaponStrikeTime + toS(player.Full_AimTime)
-	                            : vr::StrikeRecovery::PunchTime);
-	if(drawn != g_weaponWasDrawn) {
-		// Now it is the other point of the hand that is tracked: the jump from one to the other was a very fast swing
+	g_recovery.update(dt, drawn ? getWeaponStrikeTime() : vr::StrikeRecovery::PunchTime);
+	EntityHandle drawnWeapon = drawn ? player.equiped[EQUIP_SLOT_WEAPON] : EntityHandle();
+	VRHand drawnHand = drawn ? getVRWeaponHand() : VRHandCount;
+	if(drawn != g_weaponWasDrawn || drawnWeapon != g_drawnWeapon || drawnHand != g_drawnHand) {
+		// Now it is another point or hand that is tracked: the jump from one to the other was a very fast swing
 		resetSwings();
 		g_weaponWasDrawn = drawn;
+		g_drawnWeapon = drawnWeapon;
+		g_drawnHand = drawnHand;
 	}
 	if(!drawn || type != WEAPON_BOW) {
 		if(g_archery.nocked) {

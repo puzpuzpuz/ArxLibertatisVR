@@ -906,7 +906,8 @@ bool isVRBladeInNPC() {
 	
 	for(const Entity & npc : entities.inScene(IO_NPC)) {
 		BladeContact contact;
-		if(npc != *entities.player() && npc.obj && findBladeContact(npc, base, tip, contact)) {
+		if(npc != *entities.player() && npc.obj && (npc.gameFlags & GFLAG_ISINTREATZONE)
+		   && closerThan(npc.pos, base[1], 400.f) && findBladeContact(npc, base, tip, contact)) {
 			return true;
 		}
 	}

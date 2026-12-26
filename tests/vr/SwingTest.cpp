@@ -85,7 +85,7 @@ std::vector<Hit> strike(const std::vector<Move> & moves, float start, float leng
 				continue;
 			}
 			float ratio = std::min(vr::getStrikeRatio(swing, vr::getWeaponSwingScale(length)), recovery.getMaxRatio());
-			recovery.strike(ratio);
+			recovery.strike(ratio, fullTime);
 			pullBack.strike(motion);
 			swing.hit = true;
 			hits.push_back({ time, ratio });
@@ -95,11 +95,12 @@ std::vector<Hit> strike(const std::vector<Move> & moves, float start, float leng
 }
 
 /*!
- * Punches like updateFistSwings in VRCombat: an enemy is in the way, touched from 0 m on
+ * Punches like updateFistSwings in VRCombat: an enemy is in the way, touched from 0 m (up to thickness, 0 for deep)
  *
- * \param start Where the fist starts (m), negative is in front of the enemy
+ * \param start     Where the fist starts (m), negative is in front of the enemy
+ * \param thickness Of the enemy along the punch (m), 0 for unbounded
  */
-std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz) {
+std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz, float thickness = 0.f) {
 	
 	const float dt = 1.f / float(hz);
 	const glm::vec3 towards(0.f, 0.f, -1.f);
@@ -115,11 +116,12 @@ std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz) {
 			glm::vec3 motion = swing.tracked ? fist - swing.previous : glm::vec3(0.f);
 			vr::updateSwing(swing, fist, dt);
 			recovery.update(dt, vr::StrikeRecovery::PunchTime);
-			if(!swing.active || swing.hit || position <= 0.f || !vr::updatePunch(swing, motion, towards)) {
+			bool touching = position > 0.f && (thickness <= 0.f || position < thickness);
+			if(!swing.active || swing.hit || !touching || !vr::updatePunch(swing, motion, towards)) {
 				continue;
 			}
 			float ratio = std::min(vr::getPunchRatio(swing), recovery.getMaxRatio());
-			recovery.strike(ratio);
+			recovery.strike(ratio, vr::StrikeRecovery::PunchTime);
 			swing.hit = true;
 			hits.push_back({ time, ratio });
 		}
@@ -241,6 +243,10 @@ int main() {
 			
 		}
 		
+		// A fast punch crossing a thin target while still speeding up must still land at full strength
+		hits = punch({ { 8.f, 0.1f }, { 0.f, 0.2f } }, -0.05f, hz, 0.2f);
+		check(hits.size() == 1 && hits[0].ratio > 0.95f, "a fast punch through a thin target must hit");
+		
 		// The first strike of a fight can be a heavy one
 		hits = strike({ { 24.f, 0.3f } }, -2.4f, ShortSword, FullTime, hz);
 		check(hits.size() == 1 && hits[0].ratio > 0.95f, "the first heavy strike must not be limited");
@@ -299,6 +305,18 @@ int main() {
 	recovery.strike(1.f);
 	recovery.reset();
 	check(recovery.getMaxRatio() == 1.f, "full strength after a reset");
+	
+	// Putting a weapon away does not speed up recovery from its hit to the pace of punches
+	recovery.strike(1.f, FullTime);
+	recovery.update(1.f, 0.f);
+	check(recovery.getMaxRatio() == vr::StrikeRecovery::MinRatio, "no strike time still changes nothing");
+	recovery.update(vr::StrikeRecovery::PunchTime, vr::StrikeRecovery::PunchTime);
+	check(recovery.getMaxRatio() < 0.5f, "sheathing a weapon must not speed up recovery");
+	recovery.update(FullTime, vr::StrikeRecovery::PunchTime);
+	check(recovery.getMaxRatio() == 1.f, "full strength after the weapon's recovery time");
+	recovery.strike(1.f, vr::StrikeRecovery::PunchTime);
+	recovery.update(vr::StrikeRecovery::PunchTime, vr::StrikeRecovery::PunchTime);
+	check(recovery.getMaxRatio() == 1.f, "punches recover at their own pace once the weapon hit is recovered");
 	
 	std::cout << "ok\n";
 	return 0;

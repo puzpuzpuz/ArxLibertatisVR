@@ -31,6 +31,7 @@ const float SwingEndSpeed = 0.8f;    // m/s
 const float SwingEndTime = 0.15f;    // s below the end speed
 const float SwingTurnRatio = 0.3f;   // of the peak speed: the turning point of quick strikes
 const float SwingTurnTime = 0.05f;   // s below the turning speed
+const float PunchFullSpeed = 3.5f;   // m/s for the full damage of a punch
 
 /*!
  * How hard a swing is: from its peak speed and the distance it travelled so far (a short flick is a light hit,
@@ -147,8 +148,7 @@ inline float getStrikeRatio(const Swing & swing, const SwingScale & scale) {
  * StrikeRecovery::PunchTime). So does a normal punch here, only light ones and touches are weaker.
  */
 inline float getPunchRatio(const Swing & swing) {
-	const float FullSpeed = 3.5f; // m/s
-	float speed = glm::clamp((swing.peakSpeed - SwingStartSpeed) / (FullSpeed - SwingStartSpeed), 0.f, 1.f);
+	float speed = glm::clamp((swing.peakSpeed - SwingStartSpeed) / (PunchFullSpeed - SwingStartSpeed), 0.f, 1.f);
 	return 0.1f + 0.9f * speed;
 }
 
@@ -174,7 +174,7 @@ inline bool updatePunch(Swing & swing, const glm::vec3 & motion, const glm::vec3
 	if(swing.peakSpeed <= SwingStartSpeed) {
 		return false; // Resting at the enemy
 	}
-	return swing.speed < swing.peakSpeed || swing.distance >= BuildUpDistance;
+	return swing.speed < swing.peakSpeed || swing.peakSpeed >= PunchFullSpeed || swing.distance >= BuildUpDistance;
 }
 
 /*!
@@ -312,11 +312,12 @@ private:
  * so heavy hits landed several times as often as in the game, and enemies made for much later (the king and his guards)
  * were killed with the first long sword (user). Now a hit is as strong as its swing, but takes that much strength, which
  * comes back in the time the game needs for its strongest strike. So the damage over time of heavy hits is at most that of
- * the game's fully charged strikes, however fast the swings follow each other. Only a series of the weakest hits
- * (MinRatio) can do a little more, with slow two-handed weapons. A light hit takes little: it does not spoil the heavy one
- * after it. The first hit of a fight is not limited.
+ * the game's fully charged strikes, however fast the swings follow each other. Only a very fast series of the weakest
+ * hits (MinRatio) can do more. A light hit takes little: it does not spoil the heavy one after it. The first hit of a
+ * fight is not limited.
  *
- * It is the player who gets tired, not the hand: hits with either hand count.
+ * It is the player who gets tired, not the hand: hits with either hand count. Putting a weapon away does not speed up
+ * recovery from a hit landed with it.
  */
 class StrikeRecovery {
 	
@@ -332,22 +333,35 @@ public:
 	 */
 	void update(float dt, float fullTime) {
 		if(dt > 0.f && fullTime > 0.f) {
-			m_strength = std::min(m_strength + dt / fullTime, 1.f);
+			float time = std::max(fullTime, m_recoveryTime);
+			m_strength = std::min(m_strength + dt / time, 1.f);
+			if(m_strength >= 1.f) {
+				m_recoveryTime = 0.f;
+			}
 		}
 	}
 	
 	//! \return the largest strike ratio now
 	[[nodiscard]] float getMaxRatio() const { return std::max(m_strength, MinRatio); }
 	
-	//! A hit landed with this strike ratio
-	void strike(float ratio) { m_strength = std::max(m_strength - ratio, 0.f); }
+	//! A hit landed with this strike ratio, using a weapon with this full recovery time (s)
+	void strike(float ratio, float fullTime = 0.f) {
+		m_strength = std::max(m_strength - ratio, 0.f);
+		if(ratio > 0.f) {
+			m_recoveryTime = std::max(m_recoveryTime, fullTime);
+		}
+	}
 	
 	//! The next hit can be a heavy one
-	void reset() { m_strength = 1.f; }
+	void reset() {
+		m_strength = 1.f;
+		m_recoveryTime = 0.f;
+	}
 	
 private:
 	
 	float m_strength = 1.f;
+	float m_recoveryTime = 0.f; //!< Recovery time of hits still being recovered from (s)
 	
 };
 
