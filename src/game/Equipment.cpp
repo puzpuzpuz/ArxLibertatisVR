@@ -442,6 +442,8 @@ DamageType getDamageTypeFromWeaponMaterial(std::string_view material) noexcept {
 // VR: the last hit computed was taken by the player's shield
 static bool g_hitBlockedByShield = false;
 
+bool g_vrMeleeHit = false;
+
 /*!
  * Does hitting this target wear the weapon of the source?
  *
@@ -471,6 +473,11 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 	
 	std::string_view wmat = getWeaponMaterial(*io_source);
 	DamageType type = getDamageTypeFromWeaponMaterial(wmat);
+	if(io_source == entities.player() && g_playerPunching) {
+		// VR: with the fist or an object in the hand, not with the weapon that can be in its sheath
+		wmat = "bare";
+		type = DAMAGE_TYPE_NO_WEAPON;
+	}
 	
 	if(!(io_target->ioflags & IO_NPC)) {
 		if(io_target->ioflags & IO_FIX) {
@@ -571,6 +578,11 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 	dmgs -= dmgs * absorb * 0.01f;
 	
 	Vec3f pos = io_target->pos;
+	#if ARX_HAVE_OPENXR
+	if(position && isVRMeleeActive()) {
+		pos = *position; // Not at the feet: in the headset one hears where a hit comes from
+	}
+	#endif
 	float power = std::min(1.f, dmgs * 0.05f) * 0.1f + 0.9f;
 	
 	ARX_SOUND_PlayCollision(amat, wmat, power, 1.f, pos, io_source);
@@ -626,9 +638,11 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 			#if ARX_HAVE_OPENXR
 			if(io_source == entities.player()) {
 				logVRHit(*io_target, ratioaim, dmgs); // Before the damage: a script can destroy the dead NPC
+				g_vrMeleeHit = isVRMeleeActive();
 			}
 			#endif
 			damageNpc(*io_target, dmgs, io_source, nullptr, type, targetPosition);
+			g_vrMeleeHit = false;
 		}
 	}
 	
@@ -804,6 +818,7 @@ struct BladeContact {
 	float pitch = 45.f; // Angle of the cut to the horizontal in degrees (45 for stabs and a blade that did not move)
 	float speed = 0.f;  // How far the blade moved across itself at the contact this frame
 	Vec3f motion = Vec3f(0.f); // The direction of the cut (normalized), zero for stabs and a blade that did not move
+	float time = 0.f;   // When it touched the body, from the last frame (0) to this one (1)
 };
 
 /*!
@@ -865,6 +880,7 @@ bool findBladeContact(const Entity & target, const Vec3f (&base)[2], const Vec3f
 			continue;
 		}
 		
+		contact.time = t;
 		contact.point = point;
 		contact.vertex = hit->vid[0];
 		for(VertexId vertex : hit->vid) {
@@ -915,8 +931,63 @@ bool isVRBladeInNPC() {
 	return false;
 }
 
-// flags & 1 = blood spawn only
-bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ratioaim, long flags, EntityHandle targ) {
+//! The hit sphere of the weapon at this action point, false if it is not a hit point
+static bool getHitSphere(const Entity & source, const Entity & weapon, const EERIE_ACTIONLIST & action, Sphere & sphere) {
+	
+	float radius = GetHitValue(action.name);
+	if(radius == -1.f) {
+		return false;
+	}
+	
+	sphere.origin = weapon.obj->vertexWorldPositions[action.idx].v;
+	sphere.radius = radius;
+	if(source != *entities.player()) {
+		sphere.radius += 15.f;
+	}
+	
+	return true;
+}
+
+/*!
+ * VR: the NPC that the blade touched first in this frame, or nullptr. A dead one only if it touched no living one.
+ */
+static Entity * findFirstStruckNpc(Entity & source, const Entity & weapon, const Vec3f (&base)[2], const Vec3f (&tip)[2]) {
+	
+	Entity * first = nullptr;
+	float firstTime = 0.f;
+	
+	EXCEPTIONS_LIST_Pos = 0;
+	for(const EERIE_ACTIONLIST & action : weapon.obj->actionlist) {
+		
+		Sphere sphere;
+		std::vector<Entity *> content;
+		if(!getHitSphere(source, weapon, action, sphere) || !CheckEverythingInSphere(sphere, &source, nullptr, content)) {
+			continue;
+		}
+		
+		for(Entity * target : content) {
+			if(!(target->ioflags & IO_NPC) || target == first) {
+				continue;
+			}
+			BladeContact contact;
+			if(!findBladeContact(*target, base, tip, contact)) {
+				continue;
+			}
+			// Later than any living one if it is dead
+			float time = contact.time + (IsDeadNPC(*target) ? 2.f : 0.f);
+			if(!first || time < firstTime) {
+				first = target;
+				firstTime = time;
+			}
+		}
+		
+	}
+	
+	return first;
+}
+
+bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ratioaim, long flags, EntityHandle targ,
+                                std::vector<EntityHandle> * struck) {
 	
 	ARX_PROFILE_FUNC();
 	
@@ -929,6 +1000,16 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 	
 	bool ret = false;
 	
+	Vec3f base[2];
+	Vec3f tip[2];
+	const bool blade = (io_source == entities.player()) && getVRBladeSweep(base, tip);
+	
+	// One swing hits one enemy: not several at once because they were touched in the same frame
+	Entity * struckNpc = nullptr;
+	if(struck && blade && !(flags & 1)) {
+		struckNpc = findFirstStruckNpc(*io_source, *io_weapon, base, tip);
+	}
+	
 	EXCEPTIONS_LIST_Pos = 0;
 	
 	float drain_life = ARX_EQUIPMENT_GetSpecialValue(io_weapon, IO_SPECIAL_ELEM_DRAIN_LIFE);
@@ -936,17 +1017,9 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 	
 	for(const EERIE_ACTIONLIST & action : io_weapon->obj->actionlist) {
 		
-		float rad = GetHitValue(action.name);
-		if(rad == -1.f) {
-			continue;
-		}
-		
 		Sphere sphere;
-		sphere.origin = io_weapon->obj->vertexWorldPositions[action.idx].v;
-		sphere.radius = rad;
-		
-		if(io_source != entities.player()) {
-			sphere.radius += 15.f;
+		if(!getHitSphere(*io_source, *io_weapon, action, sphere)) {
+			continue;
 		}
 		
 		std::vector<Entity *> sphereContent;
@@ -961,6 +1034,13 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 					EXCEPTIONS_LIST_Pos++;
 					if(EXCEPTIONS_LIST_Pos >= MAX_IN_SPHERE) {
 						EXCEPTIONS_LIST_Pos--;
+					}
+					
+					const EntityHandle handle = target->index();
+					const bool struckBefore = struck && std::find(struck->begin(), struck->end(), handle) != struck->end();
+					if(struck && (target->ioflags & IO_NPC) && !struckBefore
+					   && ((flags & 1) || (struckNpc && struckNpc != target))) {
+						continue; // This swing hits another enemy
 					}
 					
 					VertexId hitpoint;
@@ -989,19 +1069,15 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 					 */
 					float strikePitch = -1.f;
 					Vec3f strikeMotion(0.f);
-					if(io_source == entities.player()) {
-						Vec3f base[2];
-						Vec3f tip[2];
-						if(getVRBladeSweep(base, tip)) {
-							BladeContact contact;
-							if(!findBladeContact(*target, base, tip, contact)) {
-								continue; // Not hit yet: it can be hit later in the swing
-							}
-							hitpoint = contact.vertex;
-							curdist = glm::distance(contact.point, target->obj->vertexWorldPositions[hitpoint].v);
-							strikePitch = contact.pitch;
-							strikeMotion = contact.motion;
+					if(blade) {
+						BladeContact contact;
+						if(!findBladeContact(*target, base, tip, contact)) {
+							continue; // Not hit yet: it can be hit later in the swing
 						}
+						hitpoint = contact.vertex;
+						curdist = glm::distance(contact.point, target->obj->vertexWorldPositions[hitpoint].v);
+						strikePitch = contact.pitch;
+						strikeMotion = contact.motion;
 					}
 					
 					Color color = (target->ioflags & IO_NPC) ? target->_npcdata->blood_color : Color::white;
@@ -1009,7 +1085,14 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 					
 					float dmgs = 0.f;
 					bool shieldHit = false;
-					if(!(flags & 1)) {
+					if(!(flags & 1) && !struckBefore) {
+						
+						if(struck) {
+							struck->push_back(handle);
+							if(target->ioflags & IO_NPC) {
+								struckNpc = target;
+							}
+						}
 						
 						g_strikePitch = strikePitch;
 						g_strikeMotion = strikeMotion;
@@ -1043,10 +1126,12 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 								                  ptime);
 							}
 						}
-
-						if(io_source == entities.player() && isWeaponWornBy(io_source, *target)) {
-							ARX_DAMAGES_DurabilityCheck(io_weapon, g_framedelay * 0.006f);
-						}
+						
+					}
+					
+					// For the time it touches the target, also after the only damage of a swing (VR)
+					if(!(flags & 1) && io_source == entities.player() && isWeaponWornBy(io_source, *target)) {
+						ARX_DAMAGES_DurabilityCheck(io_weapon, g_framedelay * 0.006f);
 					}
 					
 					if((target->ioflags & IO_NPC) && !shieldHit && (dmgs > 0.f || target->spark_n_blood == SP_BLOODY)) {

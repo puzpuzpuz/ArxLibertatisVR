@@ -26,13 +26,80 @@ struct Move {
 	float duration; // s
 };
 
+//! How far it went after this time of the movement (m), the same at any frame rate
+float getDistance(const Move & move, float time) {
+	return move.peak * move.duration / Pi * (1.f - std::cos(Pi * std::min(time / move.duration, 1.f)));
+}
+
 struct Hit {
 	float time;
 	float ratio;
 };
 
+//! A weapon swung like in updateWeaponSwing in VRCombat
+class Weapon {
+	
+public:
+	
+	std::vector<Hit> hits;
+	
+	/*!
+	 * \param length   To the tracked point (m)
+	 * \param fullTime Of the game's strongest strike (s)
+	 */
+	Weapon(float length, float fullTime) : m_length(length), m_fullTime(fullTime) { }
+	
+	/*!
+	 * Move the weapon in a frame
+	 *
+	 * \param tip      Where it is now
+	 * \param touching The blade touched an enemy since the last frame
+	 */
+	void move(const glm::vec3 & tip, bool touching, float dt) {
+		glm::vec3 motion = m_swing.tracked ? tip - m_swing.previous : glm::vec3(0.f);
+		bool started = vr::updateSwing(m_swing, tip, dt);
+		if(started) {
+			m_swing.armed = false;
+			m_window.clear();
+		}
+		if(m_pullBack.isStuck()) {
+			m_pullBack.update(motion, started, touching);
+		}
+		if(m_pullBack.isPullBack(motion)) {
+			m_window.clear();
+		} else {
+			m_window.add(dt, glm::length(motion), m_swing.speed);
+		}
+		m_recovery.update(dt, m_fullTime);
+		m_time += dt;
+		if(!m_swing.active) {
+			return;
+		}
+		m_swing.armed = m_swing.armed || m_window.isBackswing();
+		if(!m_swing.armed || m_swing.speed < 2.f || m_swing.hit || !touching) {
+			return;
+		}
+		float ratio = std::min(vr::getStrikeRatio(m_swing, vr::getWeaponSwingScale(m_length)), m_recovery.getMaxRatio());
+		m_recovery.strike(ratio, m_fullTime);
+		m_pullBack.strike(motion);
+		m_swing.strike(motion);
+		hits.push_back({ m_time - dt, ratio });
+	}
+	
+private:
+	
+	vr::Swing m_swing;
+	vr::StrikeWindow m_window;
+	vr::PullBack m_pullBack;
+	vr::StrikeRecovery m_recovery;
+	float m_length;
+	float m_fullTime;
+	float m_time = 0.f;
+	
+};
+
 /*!
- * Swings a weapon like updateWeaponSwing in VRCombat: an enemy is in the way, from 0 m to its thickness
+ * Swings a weapon along a line: an enemy is in the way, from 0 m to its thickness
  *
  * \param start    Where the tip starts (m), negative is in front of the enemy
  * \param length   Of the weapon to the tracked point (m)
@@ -44,54 +111,71 @@ std::vector<Hit> strike(const std::vector<Move> & moves, float start, float leng
                         float thickness = 0.4f, float second = 0.f, float arm = 0.f) {
 	
 	const float dt = 1.f / float(hz);
-	vr::Swing swing;
-	vr::StrikeWindow window;
-	vr::PullBack pullBack;
-	vr::StrikeRecovery recovery;
-	std::vector<Hit> hits;
+	Weapon weapon(length, fullTime);
 	float position = start;
 	float previous = start;
-	float time = 0.f;
 	for(const Move & move : moves) {
-		for(float t = 0.f; t < move.duration; t += dt, time += dt) {
-			position += move.peak * std::sin(Pi * t / move.duration) * dt;
-			glm::vec3 tip(0.f, 0.f, -position);
-			glm::vec3 motion = swing.tracked ? tip - swing.previous : glm::vec3(0.f);
-			auto touches = [&](float from, float size) {
-				return std::max(position, previous) > from && std::min(position, previous) < from + size;
+		const float from = start;
+		start += getDistance(move, move.duration);
+		for(float t = 0.f; t < move.duration; t += dt) {
+			position = from + getDistance(move, t);
+			auto touches = [&](float front, float size) {
+				return std::max(position, previous) > front && std::min(position, previous) < front + size;
 			};
 			bool touching = touches(0.f, thickness) || (second != 0.f && touches(second, thickness))
 			                || (arm != 0.f && touches(arm, 0.1f));
 			previous = position;
-			bool started = vr::updateSwing(swing, tip, dt);
-			if(started) {
-				swing.armed = false;
-				window.clear();
-			}
-			if(pullBack.isStuck()) {
-				pullBack.update(motion, started, touching);
-			}
-			if(pullBack.isPullBack(motion)) {
-				window.clear();
-			} else {
-				window.add(dt, glm::length(motion), swing.speed);
-			}
-			recovery.update(dt, fullTime);
-			if(!swing.active) {
-				continue;
-			}
-			swing.armed = swing.armed || window.isBackswing();
-			if(!swing.armed || swing.speed < 2.f || swing.hit || !touching) {
-				continue;
-			}
-			float ratio = std::min(vr::getStrikeRatio(swing, vr::getWeaponSwingScale(length)), recovery.getMaxRatio());
-			recovery.strike(ratio, fullTime);
-			pullBack.strike(motion);
-			swing.hit = true;
-			hits.push_back({ time, ratio });
+			weapon.move(glm::vec3(0.f, 0.f, -position), touching, dt);
 		}
 	}
-	return hits;
+	return weapon.hits;
+}
+
+/*!
+ * Slashes left and right through an enemy 0.4 m wide without a break, the tip draws a flat figure eight 1.6 m wide
+ *
+ * \param duration Of each slash (s)
+ * \param height   How far the tip goes up and down (m), 0 for a straight line
+ */
+std::vector<Hit> slash(int slashes, float duration, float height, float length, float fullTime, int hz) {
+	
+	const float dt = 1.f / float(hz);
+	Weapon weapon(length, fullTime);
+	float previous = -0.8f;
+	for(float time = 0.f; time < duration * float(slashes); time += dt) {
+		float angle = Pi * time / duration;
+		glm::vec3 tip(-0.8f * std::cos(angle), height * std::sin(2.f * angle), 0.f);
+		weapon.move(tip, std::min(previous, tip.x) < 0.2f && std::max(previous, tip.x) > -0.2f, dt);
+		previous = tip.x;
+	}
+	return weapon.hits;
+}
+
+/*!
+ * One swing of the tip, seen by the game at this frame rate
+ *
+ * \param phase When the first frame is, as a part of a frame: from 0 to 1
+ * \param armed Set to whether it is fast and wide enough to strike
+ * \return its strike ratio
+ */
+float swingOnce(const Move & move, int hz, float phase, bool & armed) {
+	
+	const float dt = 1.f / float(hz);
+	vr::Swing swing;
+	vr::StrikeWindow window;
+	glm::vec3 tip(0.f);
+	armed = false;
+	vr::updateSwing(swing, tip, dt);
+	for(float time = phase * dt; time < move.duration + dt; time += dt) {
+		tip.x = getDistance(move, time);
+		float distance = glm::distance(tip, swing.previous);
+		if(vr::updateSwing(swing, tip, dt)) {
+			window.clear();
+		}
+		window.add(dt, distance, swing.speed);
+		armed = armed || (swing.active && window.isBackswing());
+	}
+	return vr::getStrikeRatio(swing, vr::WeaponSwing);
 }
 
 /*!
@@ -110,8 +194,10 @@ std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz, flo
 	float position = start;
 	float time = 0.f;
 	for(const Move & move : moves) {
+		const float from = start;
+		start += getDistance(move, move.duration);
 		for(float t = 0.f; t < move.duration; t += dt, time += dt) {
-			position += move.peak * std::sin(Pi * t / move.duration) * dt;
+			position = from + getDistance(move, t);
 			glm::vec3 fist(0.f, 0.f, -position);
 			glm::vec3 motion = swing.tracked ? fist - swing.previous : glm::vec3(0.f);
 			vr::updateSwing(swing, fist, dt);
@@ -158,7 +244,8 @@ int main() {
 	const float LongSword = 0.68f;
 	const float FullTime = vr::StrikeRecovery::WeaponStrikeTime + 1.5f;
 	
-	for(int hz : { 72, 90, 120 }) {
+	// 36: a headset at 72 Hz that shows every frame twice
+	for(int hz : { 36, 72, 90, 120 }) {
 		
 		// One hard swing through the enemy, then pulling the weapon back out slowly: one hit
 		std::vector<Hit> hits = strike({ { 12.f, 0.2f }, { 0.f, 0.1f }, { -3.5f, 0.5f } }, -1.3f, ShortSword, FullTime, hz);
@@ -199,6 +286,14 @@ int main() {
 		check(hits.size() == 1, "a wide slower strike must hit");
 		hits = strike({ { 3.f, 0.5f } }, -0.5f, ShortSword, FullTime, hz);
 		check(hits.empty(), "moving the weapon against the enemy must not hit");
+		
+		// Slashing back and forth without a break: every slash hits, along a line and in a curve
+		for(float duration : { 0.25f, 0.3f, 0.4f, 0.5f }) {
+			for(float height : { 0.f, 0.05f, 0.1f, 0.2f, 0.3f }) {
+				hits = slash(10, duration, height, ShortSword, FullTime, hz);
+				check(hits.size() == 10, "every slash back and forth must hit");
+			}
+		}
 		
 		// Punches: one for each jab, not another one for pulling the fist back, also if it stays at the enemy
 		for(float pause : { 0.1f, 0.2f, 0.3f }) {
@@ -243,9 +338,14 @@ int main() {
 			
 		}
 		
-		// A fast punch crossing a thin target while still speeding up must still land at full strength
-		hits = punch({ { 8.f, 0.1f }, { 0.f, 0.2f } }, -0.05f, hz, 0.2f);
-		check(hits.size() == 1 && hits[0].ratio > 0.95f, "a fast punch through a thin target must hit");
+		/*
+		 * A fast punch crossing a thin target while still speeding up must still land at full strength. Not at 36 Hz: there
+		 * the fist can be in front of the target in one frame and behind it in the next one.
+		 */
+		if(hz >= 72) {
+			hits = punch({ { 8.f, 0.1f }, { 0.f, 0.2f } }, -0.05f, hz, 0.2f);
+			check(hits.size() == 1 && hits[0].ratio > 0.95f, "a fast punch through a thin target must hit");
+		}
 		
 		// The first strike of a fight can be a heavy one
 		hits = strike({ { 24.f, 0.3f } }, -2.4f, ShortSword, FullTime, hz);
@@ -264,6 +364,20 @@ int main() {
 		hits = strike(fight({ 8.f, 0.35f }, { -8.f * 0.35f / 0.9f, 0.9f }, Seconds), -1.f, ShortSword, FullTime, hz);
 		check(hits.size() > 18 && hits.back().ratio > 0.17f, "normal swings must not be limited");
 		
+	}
+	
+	// The same swing is as strong at any frame rate, whenever its frames are, and a flick of 0.1 s strikes
+	for(const Move & move : { Move{ 7.f, 0.1f }, Move{ 9.f, 0.18f }, Move{ 16.f, 0.22f }, Move{ 18.f, 0.25f } }) {
+		bool armed = false;
+		const float expected = swingOnce(move, 90, 0.f, armed);
+		check(armed, "a fast swing must strike");
+		for(int hz : { 36, 72, 90, 120 }) {
+			for(float phase = 0.f; phase < 1.f; phase += 0.1f) {
+				float ratio = swingOnce(move, hz, phase, armed);
+				check(armed, "a fast swing must strike at any frame rate");
+				check(std::abs(ratio - expected) < 0.05f, "a swing must be as strong at any frame rate");
+			}
+		}
 	}
 	
 	// Pulling the weapon back out to the side is no strike either, a strike at another angle is one

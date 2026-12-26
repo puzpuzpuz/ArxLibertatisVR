@@ -54,6 +54,12 @@ bool getVRWristPose(VRHand hand, Vec3f & position, glm::quat & gripOrientation);
 //! forearm (they do not turn when the hand bends)
 bool getVRForearm(VRHand hand, Vec3f & elbow, Vec3f & wrist);
 
+/*!
+ * The hand of the arm that carries the shield: opposite the main hand, so that the main hand is free for the weapon. The
+ * game always attaches the shield to the left forearm, for left-handed players it is drawn mirrored on the right one.
+ */
+[[nodiscard]] VRHand getVRShieldHand();
+
 //! The hip joint of the posed player model on the given side, in the world, in the last frame
 bool getVRHipPosition(VRHand side, Vec3f & position);
 

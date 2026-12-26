@@ -1184,7 +1184,7 @@ Vec3f followHand(VRHand hand, const Vec3f & drawn, const Vec3f & wrist, const gl
 }
 
 /*!
- * The shield on the left forearm with its real shape: its triangles as drawn last frame, moved with the left hand to
+ * The shield on the forearm with its real shape: its triangles as drawn last frame, moved with the hand of that arm to
  * where it is now, and the side it faces (as a disc as wide as its corners, the sword was stopped far from the long
  * edges of a long shield and jumped back, user)
  */
@@ -1193,15 +1193,15 @@ struct ShieldShape {
 	Vec3f center = Vec3f(0.f);
 	Vec3f normal = Vec3f(0.f);
 	std::vector<Vec3f> triangles; // Three corners each
-	glm::quat frame = quat_identity(); //!< Of the left wrist: turns directions kept relative to the shield
+	glm::quat frame = quat_identity(); //!< Of the wrist below it: turns directions kept relative to the shield
 };
 
-ShieldShape getShieldShape(const Vec3f & wrist, const glm::quat & orientation) {
+ShieldShape getShieldShape(VRHand hand, const Vec3f & wrist, const glm::quat & orientation) {
 
 	ShieldShape shape;
 	Entity * shield = entities.get(player.equiped[EQUIP_SLOT_SHIELD]);
 	if(!shield || !shield->obj || shield->obj->vertexWorldPositions.size() != shield->obj->vertexlist.size()
-	   || shield->obj->vertexWorldPositions.empty() || !g_drawnWrists[VRHandLeft].valid) {
+	   || shield->obj->vertexWorldPositions.empty() || !g_drawnWrists[hand].valid) {
 		return shape;
 	}
 	const auto & vertices = shield->obj->vertexWorldPositions;
@@ -1224,13 +1224,13 @@ ShieldShape getShieldShape(const Vec3f & wrist, const glm::quat & orientation) {
 	}
 	normal = glm::normalize(normal);
 
-	shape.center = followHand(VRHandLeft, center, wrist, orientation);
+	shape.center = followHand(hand, center, wrist, orientation);
 	shape.frame = orientation;
-	shape.normal = glm::normalize(orientation * (glm::inverse(g_drawnWrists[VRHandLeft].orientation) * normal));
+	shape.normal = glm::normalize(orientation * (glm::inverse(g_drawnWrists[hand].orientation) * normal));
 	shape.triangles.reserve(shield->obj->facelist.size() * 3);
 	for(const EERIE_FACE & face : shield->obj->facelist) {
 		for(VertexId vertex : face.vid) {
-			shape.triangles.push_back(followHand(VRHandLeft, vertices[vertex].v, wrist, orientation));
+			shape.triangles.push_back(followHand(hand, vertices[vertex].v, wrist, orientation));
 		}
 	}
 	shape.valid = !shape.triangles.empty();
@@ -1399,28 +1399,30 @@ Vec3f getShieldPush(const ShieldShape & shape, const Vec3f * points, const float
 ShieldContact g_handShieldContact;
 ShieldContact g_bladeShieldContact;
 
-//! The push of the right hand out of the shield, smoothed (see collideHandsWithWeapons)
+//! The push of the other hand out of the shield, smoothed (see collideHandsWithWeapons)
 Vec3f g_shieldPush = Vec3f(0.f);
-//! The push of the shield (the left wrist) away from the weapon in the right hand, smoothed
+//! The push of the shield (the wrist below it) away from the weapon in the other hand, smoothed
 Vec3f g_shieldMoved = Vec3f(0.f);
 
 void collideHandsWithWeapons(const VRPose (& grips)[VRHandCount], const bool (& weapons)[VRHandCount],
                              Vec3f (& push)[VRHandCount]) {
 
-	// The shield on the left forearm, where it is now (see getShieldPush)
+	// The shield on the forearm, where it is now (see getShieldPush)
+	const VRHand shieldHand = getVRShieldHand();
 	ShieldShape shield;
 	{
 		Vec3f wrist;
 		glm::quat orientation;
-		if(getWristTarget(grips[VRHandLeft], wrist, orientation)) {
-			shield = getShieldShape(wrist, orientation);
+		if(getWristTarget(grips[shieldHand], wrist, orientation)) {
+			shield = getShieldShape(shieldHand, wrist, orientation);
 		}
 	}
 
 	// Half the thickness of the hand and of the blade
 	const float ContactDistance = 4.f; // cm
 
-	for(size_t hand = 0; hand < VRHandCount; hand++) {
+	// The hand of the shield first: the weapon in the other hand pushes it away
+	for(size_t hand : { size_t(shieldHand), 1 - size_t(shieldHand) }) {
 		push[hand] = Vec3f(0.f);
 		size_t other = 1 - hand;
 		bool touching = false;
@@ -1469,14 +1471,14 @@ void collideHandsWithWeapons(const VRPose (& grips)[VRHandCount], const bool (& 
 			touching = (wanted != Vec3f(0.f));
 		}
 		/*
-		 * The shield on the left forearm: the right hand and the weapon in it do not go into it (user). The blade
-		 * drawn last frame, moved with the hand to where it is now.
+		 * The shield on the other forearm: the hand and the weapon in it do not go into it (user). The blade drawn last
+		 * frame, moved with the hand to where it is now.
 		 */
-		if(hand == VRHandRight) {
+		if(hand != size_t(shieldHand)) {
 			const float HandContact = 5.5f;  // cm: half the hand (4) and half the shield (1.5)
 			const float BladeContact = 2.5f; // cm: half the blade (1) and half the shield
 			/*
-			 * The hand is pushed out of the shield, but the weapon pushes the shield away (the left arm), like the
+			 * The hand is pushed out of the shield, but the weapon pushes the shield away (with its arm), like the
 			 * weapon pushes the other hand (user)
 			 */
 			Vec3f out(0.f);
@@ -1521,8 +1523,8 @@ void collideHandsWithWeapons(const VRPose (& grips)[VRHandCount], const bool (& 
 				touching = true;
 			}
 			push[hand] += g_shieldPush;
-			push[VRHandLeft] += g_shieldMoved;
-			g_drawnWrists[VRHandLeft].position += g_shieldMoved;
+			push[shieldHand] += g_shieldMoved;
+			g_drawnWrists[shieldHand].position += g_shieldMoved;
 		}
 		if(touching && !g_handOnWeapon[hand]) {
 			g_vr->getInput().vibrate(VRHand(hand), 0.3f, 0.04f);
@@ -2227,6 +2229,83 @@ bool isMirroredInLeftHand(const EERIE_3DOBJ & object, const EERIE_LINKED & link)
 	       && (link.io->type_flags & OBJECT_TYPE_BOW);
 }
 
+//! The bone of the right arm where the left arm has this one, none if it is no bone of the left arm
+VertexGroupId getMirroredArmBone(const Skeleton & skeleton, const BodyBones & bones, VertexGroupId bone) {
+	
+	const ArmBones & left = bones.arms[VRHandLeft];
+	const ArmBones & right = bones.arms[VRHandRight];
+	if(!bone || !left.valid() || !right.valid()) {
+		return VertexGroupId();
+	}
+	if(bone == left.elbow) {
+		return right.elbow;
+	}
+	if(bone == left.wrist) {
+		return right.wrist;
+	}
+	if(bone == left.hand) {
+		return right.hand;
+	}
+	
+	// A slice of the forearm (see splitForearm): the one that turns as much. The arms can have different ones.
+	for(const TwistBone & slice : left.twists) {
+		if(slice.bone != bone) {
+			continue;
+		}
+		const bool atWrist = (skeleton.bones[bone].father == left.wrist);
+		const VertexGroupId owner = atWrist ? right.wrist : right.elbow;
+		VertexGroupId nearest = owner;
+		float difference = std::abs(slice.twist - (atWrist ? 1.f : 0.f));
+		for(const TwistBone & other : right.twists) {
+			if(skeleton.bones[other.bone].father == owner && std::abs(slice.twist - other.twist) < difference) {
+				nearest = other.bone;
+				difference = std::abs(slice.twist - other.twist);
+			}
+		}
+		return nearest;
+	}
+	
+	return VertexGroupId();
+}
+
+/*!
+ * Move the shield from the left forearm of the model, where the game attaches it, to the right one, as the mirror image
+ * across x in the space of the bones (like the bow, see isMirroredInLeftHand)
+ *
+ * \param transform Of its attach point, see adjustVRLinkedTransform
+ */
+void mirrorShield(const EERIE_3DOBJ & object, const EERIE_LINKED & link, TransformInfo & transform) {
+	
+	if(!object.m_skeleton) {
+		return;
+	}
+	const Skeleton & skeleton = *object.m_skeleton;
+	const BodyBones & bones = getBodyBones(object);
+	
+	// The attach point turns with its slice of the forearm, the shield with the whole bone
+	VertexGroupId attached = link.lgroup;
+	for(const TwistBone & slice : bones.arms[VRHandLeft].twists) {
+		const std::vector<VertexId> & vertices = object.m_boneVertices[slice.bone];
+		if(std::find(vertices.begin(), vertices.end(), link.lidx) != vertices.end()) {
+			attached = slice.bone;
+			break;
+		}
+	}
+	const VertexGroupId attachedMirror = getMirroredArmBone(skeleton, bones, attached);
+	const VertexGroupId turnedMirror = getMirroredArmBone(skeleton, bones, link.lgroup);
+	if(!attachedMirror || !turnedMirror) {
+		return;
+	}
+	
+	Vec3f offset = object.vertexlocal[link.lidx];
+	offset.x = -offset.x;
+	const BoneTransform & bone = skeleton.bones[attachedMirror].anim;
+	transform.pos = bone.trans + bone.quat * (offset * bone.scale);
+	transform.rotation = glm::normalize(skeleton.bones[turnedMirror].anim.quat
+	                                    * glm::angleAxis(glm::pi<float>(), Vec3f(1.f, 0.f, 0.f)));
+	transform.scale = -transform.scale;
+}
+
 /*!
  * Turn the hand so that the object it holds (weapon, torch) points along the controller
  *
@@ -2826,6 +2905,11 @@ void adjustVRLinkedTransform(const Entity & entity, const EERIE_LINKED & link, T
 		return;
 	}
 
+	if(getVRShieldHand() == VRHandRight && link.io && link.io == entities.get(player.equiped[EQUIP_SLOT_SHIELD])) {
+		mirrorShield(*entity.obj, link, transform);
+		return;
+	}
+
 	if(!isMirroredInLeftHand(*entity.obj, link)) {
 		return;
 	}
@@ -2888,6 +2972,10 @@ bool getVRBeltTransform(VRHand side, const EERIE_3DOBJ & item, float scale, Tran
 	Vec3f middle = item.vertexlist[bottom].v + axis * 0.5f; // Object space, drawn as rotation * vertex * scale + pos
 	transform = TransformInfo(centre - (rotation * middle) * scale, rotation, scale);
 	return true;
+}
+
+VRHand getVRShieldHand() {
+	return config.vr.leftHanded ? VRHandRight : VRHandLeft;
 }
 
 bool getVRForearm(VRHand hand, Vec3f & elbow, Vec3f & wrist) {

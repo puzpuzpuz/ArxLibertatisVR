@@ -31,8 +31,8 @@ struct TransformInfo;
  *
  * A swing starts when the weapon tip (or the fist) moves fast enough, measured from the controller in the tracking
  * space so walking and turning do not count. During a swing the game's hit check runs every frame with the damage
- * scaled by the speed. One swing damages a target once, and how heavy the hit can be depends on the hits before (see
- * VRSwing.h).
+ * scaled by the speed. One swing damages one enemy, the first one it touches, and every object in its way once. How
+ * heavy the hit can be depends on the hits before (see VRSwing.h).
  *
  * Archery: the hand without the bow takes an arrow near the bow, holding its trigger draws the string by pulling the
  * hand back, releasing it shoots along the line from that hand through the bow.
@@ -40,6 +40,9 @@ struct TransformInfo;
 
 //! \return true if VR handles the combat (the game's strike and bow animations are skipped)
 [[nodiscard]] bool isVRMeleeActive();
+
+//! \return true during a swing or punch of the player that enemies try to dodge, see vr::NoticedStrike
+[[nodiscard]] bool isVRStrikeNoticed();
 
 /*!
  * The blade of the weapon held in VR, from the grip to its farthest point, in the world: where it was the last frame
