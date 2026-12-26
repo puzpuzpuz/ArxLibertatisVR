@@ -69,10 +69,10 @@ const float HardHitSpeed = 2.5f;     // m/s for wear and sounds when the weapon 
 const float StrikeContactSpeed = 2.f; // m/s
 
 vr::StrikeWindow g_strikeWindow;
-vr::PullBack g_pullBack; // Of the weapon
-vr::PullBack g_fistPullBacks[VRHandCount];
+vr::PullBack g_pullBack;
 vr::StrikeRecovery g_recovery;
 XrTime g_poseTime = 0; // Of the controller poses in the last frame
+bool g_weaponWasDrawn = false; // In the last frame: the swings are those of the weapon tip, not of the fists
 
 //! The swing of the last strike, for the log
 struct StrikeInfo {
@@ -155,12 +155,12 @@ float getReach(const EERIE_3DOBJ & object) {
 /*!
  * Strike ratio (damage multiplier) of a swing now: as hard as the swing, limited by the last hits
  *
- * \param maxRatio The strongest it can be otherwise
+ * \param ratio Of the swing alone
  */
-float limitStrikeRatio(const Swing & swing, const vr::SwingScale & scale, float maxRatio = 1.f) {
+float limitStrikeRatio(const Swing & swing, float ratio) {
 	g_lastStrike.peakSpeed = swing.peakSpeed;
 	g_lastStrike.distance = swing.distance;
-	g_lastStrike.swingRatio = std::min(vr::getStrikeRatio(swing, scale), maxRatio);
+	g_lastStrike.swingRatio = ratio;
 	g_lastStrike.maxRatio = g_recovery.getMaxRatio();
 	return std::min(g_lastStrike.swingRatio, g_lastStrike.maxRatio);
 }
@@ -187,9 +187,6 @@ void resetSwings() {
 	}
 	g_strikeWindow.clear();
 	g_pullBack.release();
-	for(vr::PullBack & pullBack : g_fistPullBacks) {
-		pullBack.release();
-	}
 	g_bladeSweep = BladeSweep();
 }
 
@@ -274,6 +271,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	if(!state.grip.valid) {
 		swing = Swing();
 		g_strikeWindow.clear();
+		g_pullBack.release();
 		g_bladeSweep = BladeSweep();
 		return;
 	}
@@ -318,7 +316,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		io.isHit = false;
 	}
 
-	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::getWeaponSwingScale(reach));
+	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::getStrikeRatio(swing, vr::getWeaponSwingScale(reach)));
 	// Damage once per swing, then only the effects (sparks, blood) like the game
 	if(ARX_EQUIPMENT_Strike_Check(&io, &weapon, player.m_strikeAimRatio, swing.hit ? 1 : 0) && !swing.hit) {
 		swing.hit = true;
@@ -335,13 +333,13 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
  * \param target   What is hit, if known
  * \param position Where
  * \param material What hits it (the fist is flesh)
- * \param maxRatio The strongest it can be (see limitStrikeRatio)
  * \return true if it hit
  */
-bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const Vec3f & position, Material material,
-               float maxRatio = 1.f) {
+bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const Vec3f & position, Material material) {
 
-	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::FistSwing, maxRatio);
+	// Like the game: charging a punch only matters for objects and the shout, NPCs take the full damage of any punch
+	const float ratio = limitStrikeRatio(swing, vr::getPunchRatio(swing));
+	player.m_strikeAimRatio = std::min(vr::getStrikeRatio(swing, vr::FistSwing), ratio);
 	float damage = (player.m_miscFull.damages + 1.f) * player.m_strikeAimRatio;
 	bool hit = false;
 	g_playerPunching = true; // Smashes limbs like a blunt weapon (see ARX_NPC_TryToCutSomething)
@@ -349,29 +347,27 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 		// The weapon is in its sheath: punch without its damage bonus (the game's punches use the full attack)
 		if(target && (target->ioflags & IO_NPC)) {
 			Vec3f at = position;
-			ARX_EQUIPMENT_ComputeDamages(&io, target, getBareHandRatio() * player.m_strikeAimRatio, &at);
+			ARX_EQUIPMENT_ComputeDamages(&io, target, getBareHandRatio() * ratio, &at);
 			hit = true;
 		}
 	} else if(target && (target->ioflags & IO_NPC)) {
 		/*
 		 * The NPC hit, with where it was hit: tryToDoDamage gives no position, a part was cut off where the NPC stands
 		 * (a leg smashed by a punch at the head, user).
-		 * As hard as the swing: the game's punches always do the full damage to NPCs, but take a second each. Here
-		 * a light tap did it too, several times a second.
 		 */
 		Vec3f at = position;
-		ARX_EQUIPMENT_ComputeDamages(&io, target, player.m_strikeAimRatio, &at);
+		ARX_EQUIPMENT_ComputeDamages(&io, target, ratio, &at);
 		hit = true;
 	} else {
-		hit = tryToDoDamage(position, damage, 40.f, io, player.m_strikeAimRatio);
+		hit = tryToDoDamage(position, damage, 40.f, io, ratio);
 	}
 	g_playerPunching = false;
-if(!hit) {
+	if(!hit) {
 		return false;
 	}
 
 	swing.hit = true;
-	g_recovery.strike(player.m_strikeAimRatio);
+	g_recovery.strike(ratio);
 	ParticleSparkSpawnContinous(position, unsigned(damage), Color3f(0.45f, 0.1f, 0.f).toRGB());
 	if(target) {
 		ARX_SOUND_PlayCollision(target->material, material, 1.f, 1.f, position, nullptr);
@@ -406,11 +402,10 @@ void updateHeldItemSwing(Entity & io, VRHand hand, Entity & item, float dt) {
 	}
 
 	/*
-	 * Like a normal punch at most: objects are swung in wide fast arcs, which made every hit a fully charged one (5
-	 * times a normal punch: a goblin died of one hit with a stool, two punches, user). And not again at once: the
-	 * object stays against the NPC after the hit, the hand jerking there started new swings.
+	 * Like a punch, however wide and fast the object is swung (a goblin died of one hit with a stool, two punches,
+	 * user). And not again at once: the object stays against the NPC after the hit, the hand jerking there started new
+	 * swings.
 	 */
-	const float MaxHeldItemRatio = 0.2f;
 	const GameDuration HeldItemHitInterval = 500ms;
 	static GameInstant lastHit[VRHandCount];
 	// After the last hit, not before it: loading a save turns the game time back (no hit at all for as long as the
@@ -422,9 +417,19 @@ void updateHeldItemSwing(Entity & io, VRHand hand, Entity & item, float dt) {
 	}
 
 	Material material = (item.material != MATERIAL_NONE) ? item.material : MATERIAL_WOOD;
-	if(landPunch(io, hand, swing, target, position, material, MaxHeldItemRatio)) {
+	if(landPunch(io, hand, swing, target, position, material)) {
 		lastHit[hand] = g_gameTime.now();
 	}
+}
+
+//! The movement of a hand in this frame, in the game world, without walking and turning
+Vec3f getWorldMotion(const Vec3f & position, const Vec3f & motion) {
+	Vec3f from;
+	Vec3f to;
+	if(!trackingPointToWorld(position - motion, from) || !trackingPointToWorld(position, to)) {
+		return Vec3f(0.f);
+	}
+	return to - from;
 }
 
 void updateFistSwings(Entity & io, float dt) {
@@ -434,10 +439,8 @@ void updateFistSwings(Entity & io, float dt) {
 		const VRHand hand = VRHand(i);
 		const VRHandState & state = g_vr->getInput().getHand(hand);
 		Swing & swing = g_swings[i];
-		vr::PullBack & pullBack = g_fistPullBacks[i];
 		if(!state.grip.valid) {
 			swing = Swing();
-			pullBack.release();
 			continue;
 		}
 
@@ -454,16 +457,14 @@ void updateFistSwings(Entity & io, float dt) {
 		}
 		bool free = isVRFist(hand) && !holding && !g_vr->isBookInHand(); // The book needs both hands
 		Vec3f motion = swing.tracked ? state.grip.position - swing.previous : Vec3f(0.f);
-		bool started = updateSwing(swing, state.grip.position, dt);
-		if(started) {
+		if(updateSwing(swing, state.grip.position, dt)) {
 			if(free) {
 				startStrike(io, WEAPON_BARE, hand);
 			} else {
 				swing.hit = true; // No punch in this swing
 			}
 		}
-		bool punching = swing.active && !swing.hit && free;
-		if(!punching && !pullBack.isStuck()) {
+		if(!swing.active || swing.hit || !free) {
 			continue;
 		}
 
@@ -477,17 +478,17 @@ void updateFistSwings(Entity & io, float dt) {
 		sphere.origin = io.obj->vertexWorldPositions[fist].v;
 		sphere.radius = 15.f;
 		Entity * target = nullptr;
-		bool touching = CheckAnythingInSphere(sphere, &io, 0, &target);
-		if(pullBack.isStuck()) {
-			pullBack.update(motion, started, touching);
-		}
-		if(!punching || !touching || !pullBack.isPunch(motion, dt)) {
-			continue; // Like the weapon: pulling the fist back was a second punch
+		if(!CheckAnythingInSphere(sphere, &io, 0, &target)) {
+			continue;
 		}
 
-		if(landPunch(io, hand, swing, target, sphere.origin, MATERIAL_FLESH)) {
-			pullBack.strike(motion);
+		Vec3f towards = (target ? target->pos : sphere.origin) - io.pos;
+		towards.y = 0.f;
+		if(!vr::updatePunch(swing, getWorldMotion(state.grip.position, motion), towards)) {
+			continue;
 		}
+
+		landPunch(io, hand, swing, target, sphere.origin, MATERIAL_FLESH);
 
 	}
 
@@ -1268,6 +1269,11 @@ void updateVRCombat() {
 	bool drawn = ((player.Interface & INTER_COMBATMODE) || isVRWeaponKeptForMagic()) && type != WEAPON_BARE;
 	g_recovery.update(dt, drawn ? vr::StrikeRecovery::WeaponStrikeTime + toS(player.Full_AimTime)
 	                            : vr::StrikeRecovery::PunchTime);
+	if(drawn != g_weaponWasDrawn) {
+		// Now it is the other point of the hand that is tracked: the jump from one to the other was a very fast swing
+		resetSwings();
+		g_weaponWasDrawn = drawn;
+	}
 	if(!drawn || type != WEAPON_BOW) {
 		if(g_archery.nocked) {
 			dropArrow(*io); // The bow was put away (the game also unlinks the arrow)

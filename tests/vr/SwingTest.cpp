@@ -95,15 +95,15 @@ std::vector<Hit> strike(const std::vector<Move> & moves, float start, float leng
 }
 
 /*!
- * Punches like updateFistSwings in VRCombat: an enemy is in the way, from 0 m
+ * Punches like updateFistSwings in VRCombat: an enemy is in the way, touched from 0 m on
  *
  * \param start Where the fist starts (m), negative is in front of the enemy
  */
 std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz) {
 	
 	const float dt = 1.f / float(hz);
+	const glm::vec3 towards(0.f, 0.f, -1.f);
 	vr::Swing swing;
-	vr::PullBack pullBack;
 	vr::StrikeRecovery recovery;
 	std::vector<Hit> hits;
 	float position = start;
@@ -113,18 +113,13 @@ std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz) {
 			position += move.peak * std::sin(Pi * t / move.duration) * dt;
 			glm::vec3 fist(0.f, 0.f, -position);
 			glm::vec3 motion = swing.tracked ? fist - swing.previous : glm::vec3(0.f);
-			bool started = vr::updateSwing(swing, fist, dt);
+			vr::updateSwing(swing, fist, dt);
 			recovery.update(dt, vr::StrikeRecovery::PunchTime);
-			bool touching = position > 0.f;
-			if(pullBack.isStuck()) {
-				pullBack.update(motion, started, touching);
-			}
-			if(!swing.active || swing.hit || !touching || !pullBack.isPunch(motion, dt)) {
+			if(!swing.active || swing.hit || position <= 0.f || !vr::updatePunch(swing, motion, towards)) {
 				continue;
 			}
-			float ratio = std::min(vr::getStrikeRatio(swing, vr::FistSwing), recovery.getMaxRatio());
+			float ratio = std::min(vr::getPunchRatio(swing), recovery.getMaxRatio());
 			recovery.strike(ratio);
-			pullBack.strike(motion);
 			swing.hit = true;
 			hits.push_back({ time, ratio });
 		}
@@ -209,13 +204,42 @@ int main() {
 			check(hits.size() == 1, "pulling the fist back must not be a second punch");
 		}
 		std::vector<Move> jabs;
+		std::vector<Move> slowJabs;
+		std::vector<Move> windUps;
 		for(int i = 0; i < 10; i++) {
 			jabs.insert(jabs.end(), { { 5.f, 0.12f }, { 0.f, 0.2f }, { -5.f, 0.12f }, { 0.f, 0.2f } });
+			slowJabs.insert(slowJabs.end(), { { 5.f, 0.12f }, { 0.f, 0.2f }, { -3.f, 0.2f }, { 0.f, 0.6f } });
+			windUps.insert(windUps.end(), { { -3.f, 0.15f }, { 0.f, 0.1f }, { 6.f, 0.12f }, { 0.f, 0.15f },
+			                                { -0.5f, 0.55f }, { 0.f, 0.3f } });
 		}
-		hits = punch(jabs, -0.3f, hz);
-		check(hits.size() == 10, "every jab must hit");
-		hits = punch(jabs, 0.05f, hz);
-		check(hits.size() == 10, "every jab at a very close enemy must hit");
+		for(float start : { -0.3f, -0.1f, 0.05f, 0.5f }) {
+			
+			hits = punch(jabs, start, hz);
+			check(hits.size() == 10, "every jab must hit, however close the enemy is");
+			check(sum(hits) < 1.f + 10.f * 0.64f / vr::StrikeRecovery::PunchTime + 0.1f,
+			      "fast punches must not do more damage than those of the game");
+			
+			// At the pace of the game's punches normal ones do the full damage
+			hits = punch(slowJabs, start, hz);
+			check(hits.size() == 10 && sum(hits) > 9.5f, "a normal punch must do the full damage");
+			
+			// Drawing the fist back first is not the punch, also if it touches the enemy all the time
+			hits = punch(windUps, std::max(start, -0.1f), hz);
+			check(hits.size() == 10 && sum(hits) > 9.5f, "a punch after drawing the fist back must hit");
+			check(hits[0].time > 0.25f && hits[0].time < 0.4f, "drawing the fist back must not hit");
+			
+			// Trembling at the enemy after drawing the fist back fast is no punch either
+			hits = punch({ { 5.f, 0.12f }, { 0.f, 0.2f }, { -8.f, 0.08f }, { 1.5f, 0.05f }, { -1.5f, 0.05f }, { 1.5f, 0.05f },
+			               { 0.f, 0.3f } }, std::max(start, 0.3f), hz);
+			check(hits.size() == 1, "a trembling fist must not hit");
+			
+			// The harder the stronger, also if the punch starts at the enemy
+			float touch = sum(punch({ { 1.8f, 0.3f }, { 0.f, 0.3f } }, start, hz));
+			float light = sum(punch({ { 2.6f, 0.25f }, { 0.f, 0.3f } }, start, hz));
+			float hard = sum(punch({ { 8.f, 0.1f }, { 0.f, 0.3f } }, start, hz));
+			check(touch < 0.3f && touch < light && light < 0.7f && hard > 0.95f, "a harder punch must be stronger");
+			
+		}
 		
 		// The first strike of a fight can be a heavy one
 		hits = strike({ { 24.f, 0.3f } }, -2.4f, ShortSword, FullTime, hz);
@@ -235,6 +259,16 @@ int main() {
 		check(hits.size() > 18 && hits.back().ratio > 0.17f, "normal swings must not be limited");
 		
 	}
+	
+	// Pulling the weapon back out to the side is no strike either, a strike at another angle is one
+	const glm::vec3 slash(-0.1f, 0.f, 0.f);
+	vr::PullBack pullBack;
+	check(!pullBack.isPullBack(-slash), "nothing to pull back before the first hit");
+	pullBack.strike(slash);
+	check(pullBack.isPullBack(-slash), "going back is pulling back");
+	check(pullBack.isPullBack(glm::vec3(-0.02f, 0.f, 0.1f)), "going to the side is pulling back");
+	check(!pullBack.isPullBack(glm::vec3(-0.1f, 0.1f, 0.f)), "a strike at another angle is not pulling back");
+	check(!pullBack.isPullBack(glm::vec3(0.f)), "not moving is not pulling back");
 	
 	// The same movement of the arm is as strong with any weapon: the tip is faster by the length
 	auto swingWith = [](float length) {

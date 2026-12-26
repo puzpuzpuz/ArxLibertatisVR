@@ -141,6 +141,43 @@ inline float getStrikeRatio(const Swing & swing, const SwingScale & scale) {
 }
 
 /*!
+ * Damage of a punch at an NPC, as a part of the full attack
+ *
+ * The game's punches always do the full damage to NPCs, however short the click, but take about a second each (see
+ * StrikeRecovery::PunchTime). So does a normal punch here, only light ones and touches are weaker.
+ */
+inline float getPunchRatio(const Swing & swing) {
+	const float FullSpeed = 3.5f; // m/s
+	float speed = glm::clamp((swing.peakSpeed - SwingStartSpeed) / (FullSpeed - SwingStartSpeed), 0.f, 1.f);
+	return 0.1f + 0.9f * speed;
+}
+
+/*!
+ * Update a swing of the fist while it touches something
+ *
+ * Unlike a weapon the fist needs no backswing and often stays at a close enemy all the time. So only moving it towards
+ * the enemy is a punch: drawing it back before or after one landed instead of the punch itself. And a punch that starts
+ * at the enemy only lands at its full speed: hard punches were as weak as a touch.
+ *
+ * \param motion  Of the fist in this frame, any length
+ * \param towards The direction from the player to what the fist touches, any length, in the same space
+ * \return true if a punch lands now
+ */
+inline bool updatePunch(Swing & swing, const glm::vec3 & motion, const glm::vec3 & towards) {
+	const float BuildUpDistance = 0.3f; // m, after that it lands even if it is still getting faster
+	if(glm::dot(motion, towards) < 0.f) {
+		swing.speed = 0.f; // Drawing the fist back is no part of the punch
+		swing.peakSpeed = 0.f;
+		swing.distance = 0.f;
+		return false;
+	}
+	if(swing.peakSpeed <= SwingStartSpeed) {
+		return false; // Resting at the enemy
+	}
+	return swing.speed < swing.peakSpeed || swing.distance >= BuildUpDistance;
+}
+
+/*!
  * The recent movement of the weapon tip
  *
  * A weapon swing only strikes after a real backswing, judged from the last moment of the movement of the tip
@@ -210,12 +247,13 @@ private:
 };
 
 /*!
- * Pulling the weapon (or the fist) back out of the enemy it hit
+ * Pulling the weapon back out of the enemy it hit
  *
  * Nothing stops the hand, so the blade is inside of the enemy after a hit. The way back out was a second hit when it was
- * fast enough. A strike back through the enemy comes from the other side of it, so it still counts, and so does the next
- * strike in the same direction, even if the enemy is too close to get the blade out in between. Once it is well out of the
- * enemy, it can hit another one on the way back.
+ * fast enough, also to the side: after a slash the weapon is pulled towards the player. A strike back through the enemy
+ * comes from the other side of it, so it still counts, and so does the next strike in the same direction, even if the
+ * enemy is too close to get the blade out in between. Once it is well out of the enemy, it can hit another one on the way
+ * back.
  */
 class PullBack {
 	
@@ -226,6 +264,8 @@ public:
 	 * right after, and enemies move when they are hit
 	 */
 	static constexpr float OutDistance = 0.3f;
+	//! Cosine of the angle to the last hit up to which a swing is the next strike (60 degrees)
+	static constexpr float SameDirection = 0.5f;
 	
 	//! An NPC was hit while the tip moved like this
 	void strike(const glm::vec3 & motion) {
@@ -254,17 +294,7 @@ public:
 	
 	//! \return true if the tip moving like this pulls the weapon back
 	[[nodiscard]] bool isPullBack(const glm::vec3 & motion) const {
-		return m_stuck && glm::dot(m_motion, motion) < 0.f;
-	}
-	
-	/*!
-	 * For the fists, which strike without a backswing: resting at the enemy after pulling back is no punch either
-	 *
-	 * \param dt Duration of the motion (s)
-	 * \return true if the fist moving like this can punch
-	 */
-	[[nodiscard]] bool isPunch(const glm::vec3 & motion, float dt) const {
-		return !m_stuck || (!isPullBack(motion) && glm::length(motion) > SwingStartSpeed * dt);
+		return m_stuck && glm::dot(m_motion, motion) < SameDirection * glm::length(m_motion) * glm::length(motion);
 	}
 	
 private:
@@ -309,7 +339,7 @@ public:
 	//! \return the largest strike ratio now
 	[[nodiscard]] float getMaxRatio() const { return std::max(m_strength, MinRatio); }
 	
-	//! An NPC was hit with this strike ratio
+	//! A hit landed with this strike ratio
 	void strike(float ratio) { m_strength = std::max(m_strength - ratio, 0.f); }
 	
 	//! The next hit can be a heavy one
