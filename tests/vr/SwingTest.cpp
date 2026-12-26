@@ -37,9 +37,11 @@ struct Hit {
  * \param start    Where the tip starts (m), negative is in front of the enemy
  * \param length   Of the weapon to the tracked point (m)
  * \param fullTime Of the game's strongest strike (s)
+ * \param second   Where a second enemy starts, as thick as the first one (m), 0 for none
+ * \param arm      Where an arm of the first enemy starts, 0.1 m thick (m), 0 for none
  */
 std::vector<Hit> strike(const std::vector<Move> & moves, float start, float length, float fullTime, int hz,
-                        float thickness = 0.4f) {
+                        float thickness = 0.4f, float second = 0.f, float arm = 0.f) {
 	
 	const float dt = 1.f / float(hz);
 	vr::Swing swing;
@@ -55,14 +57,19 @@ std::vector<Hit> strike(const std::vector<Move> & moves, float start, float leng
 			position += move.peak * std::sin(Pi * t / move.duration) * dt;
 			glm::vec3 tip(0.f, 0.f, -position);
 			glm::vec3 motion = swing.tracked ? tip - swing.previous : glm::vec3(0.f);
-			bool touching = std::max(position, previous) > 0.f && std::min(position, previous) < thickness;
+			auto touches = [&](float from, float size) {
+				return std::max(position, previous) > from && std::min(position, previous) < from + size;
+			};
+			bool touching = touches(0.f, thickness) || (second != 0.f && touches(second, thickness))
+			                || (arm != 0.f && touches(arm, 0.1f));
 			previous = position;
-			if(vr::updateSwing(swing, tip, dt)) {
+			bool started = vr::updateSwing(swing, tip, dt);
+			if(started) {
 				swing.armed = false;
 				window.clear();
-				if(!touching) {
-					pullBack.release();
-				}
+			}
+			if(pullBack.isStuck()) {
+				pullBack.update(motion, started, touching);
 			}
 			if(pullBack.isPullBack(motion)) {
 				window.clear();
@@ -78,6 +85,44 @@ std::vector<Hit> strike(const std::vector<Move> & moves, float start, float leng
 				continue;
 			}
 			float ratio = std::min(vr::getStrikeRatio(swing, vr::getWeaponSwingScale(length)), recovery.getMaxRatio());
+			recovery.strike(ratio);
+			pullBack.strike(motion);
+			swing.hit = true;
+			hits.push_back({ time, ratio });
+		}
+	}
+	return hits;
+}
+
+/*!
+ * Punches like updateFistSwings in VRCombat: an enemy is in the way, from 0 m
+ *
+ * \param start Where the fist starts (m), negative is in front of the enemy
+ */
+std::vector<Hit> punch(const std::vector<Move> & moves, float start, int hz) {
+	
+	const float dt = 1.f / float(hz);
+	vr::Swing swing;
+	vr::PullBack pullBack;
+	vr::StrikeRecovery recovery;
+	std::vector<Hit> hits;
+	float position = start;
+	float time = 0.f;
+	for(const Move & move : moves) {
+		for(float t = 0.f; t < move.duration; t += dt, time += dt) {
+			position += move.peak * std::sin(Pi * t / move.duration) * dt;
+			glm::vec3 fist(0.f, 0.f, -position);
+			glm::vec3 motion = swing.tracked ? fist - swing.previous : glm::vec3(0.f);
+			bool started = vr::updateSwing(swing, fist, dt);
+			recovery.update(dt, vr::StrikeRecovery::PunchTime);
+			bool touching = position > 0.f;
+			if(pullBack.isStuck()) {
+				pullBack.update(motion, started, touching);
+			}
+			if(!swing.active || swing.hit || !touching || !pullBack.isPunch(motion, dt)) {
+				continue;
+			}
+			float ratio = std::min(vr::getStrikeRatio(swing, vr::FistSwing), recovery.getMaxRatio());
 			recovery.strike(ratio);
 			pullBack.strike(motion);
 			swing.hit = true;
@@ -134,6 +179,18 @@ int main() {
 		hits = strike({ { 12.f, 0.25f }, { 0.f, 0.15f }, { -12.f, 0.25f } }, -1.f, ShortSword, FullTime, hz);
 		check(hits.size() == 2, "a backhand strike must hit");
 		
+		// Also when the swing before it stopped right behind the enemy
+		hits = strike({ { 12.f, 0.2f }, { 0.f, 0.2f }, { -12.f, 0.25f } }, -1.f, ShortSword, FullTime, hz);
+		check(hits.size() == 2, "a backhand strike from right behind the enemy must hit");
+		
+		// So does a strike from inside of one enemy back at another one behind the start
+		hits = strike({ { 12.f, 0.14f }, { 0.f, 0.2f }, { -14.f, 0.25f } }, -0.8f, ShortSword, FullTime, hz, 0.4f, -1.8f);
+		check(hits.size() == 2, "a strike back must hit another enemy");
+		
+		// But not the arm of the same enemy beside its body
+		hits = strike({ { 12.f, 0.14f }, { 0.f, 0.2f }, { -14.f, 0.25f } }, -0.8f, ShortSword, FullTime, hz, 0.4f, 0.f, -0.3f);
+		check(hits.size() == 1, "pulling the weapon back past an arm must not be a second hit");
+		
 		// An enemy so close that the blade does not leave it: every strike forward counts
 		hits = strike(fight({ 9.f, 0.12f }, { -9.f, 0.12f }, 4.f), 0.05f, ShortSword, FullTime, hz, 1.f);
 		check(hits.size() == 10, "every strike at a very close enemy must hit, and no pulling back");
@@ -145,6 +202,20 @@ int main() {
 		check(hits.size() == 1, "a wide slower strike must hit");
 		hits = strike({ { 3.f, 0.5f } }, -0.5f, ShortSword, FullTime, hz);
 		check(hits.empty(), "moving the weapon against the enemy must not hit");
+		
+		// Punches: one for each jab, not another one for pulling the fist back, also if it stays at the enemy
+		for(float pause : { 0.1f, 0.2f, 0.3f }) {
+			hits = punch({ { 5.f, 0.12f }, { 0.f, pause }, { -4.f, 0.15f }, { 0.f, 0.3f } }, -0.1f, hz);
+			check(hits.size() == 1, "pulling the fist back must not be a second punch");
+		}
+		std::vector<Move> jabs;
+		for(int i = 0; i < 10; i++) {
+			jabs.insert(jabs.end(), { { 5.f, 0.12f }, { 0.f, 0.2f }, { -5.f, 0.12f }, { 0.f, 0.2f } });
+		}
+		hits = punch(jabs, -0.3f, hz);
+		check(hits.size() == 10, "every jab must hit");
+		hits = punch(jabs, 0.05f, hz);
+		check(hits.size() == 10, "every jab at a very close enemy must hit");
 		
 		// The first strike of a fight can be a heavy one
 		hits = strike({ { 24.f, 0.3f } }, -2.4f, ShortSword, FullTime, hz);

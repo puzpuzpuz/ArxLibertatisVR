@@ -210,26 +210,46 @@ private:
 };
 
 /*!
- * Pulling the weapon back out of the enemy it hit
+ * Pulling the weapon (or the fist) back out of the enemy it hit
  *
  * Nothing stops the hand, so the blade is inside of the enemy after a hit. The way back out was a second hit when it was
  * fast enough. A strike back through the enemy comes from the other side of it, so it still counts, and so does the next
- * strike in the same direction, even if the enemy is too close to get the blade out in between.
+ * strike in the same direction, even if the enemy is too close to get the blade out in between. Once it is well out of the
+ * enemy, it can hit another one on the way back.
  */
 class PullBack {
 	
 public:
 	
+	/*!
+	 * m the tip moves without touching an enemy until it is out: it can leave the body and touch an arm of the same enemy
+	 * right after, and enemies move when they are hit
+	 */
+	static constexpr float OutDistance = 0.3f;
+	
 	//! An NPC was hit while the tip moved like this
 	void strike(const glm::vec3 & motion) {
 		m_stuck = true;
+		m_out = 0.f;
 		m_motion = motion;
 	}
 	
-	//! The blade is out of the NPC
+	/*!
+	 * Call it every frame while it \ref isStuck, before the other checks
+	 *
+	 * \param started  A swing starts: when it does so out of the enemy, it is a new strike from there
+	 * \param touching The blade touches an NPC
+	 */
+	void update(const glm::vec3 & motion, bool started, bool touching) {
+		m_out = touching ? 0.f : m_out + glm::length(motion);
+		if(!touching && (started || m_out > OutDistance)) {
+			release();
+		}
+	}
+	
 	void release() { m_stuck = false; }
 	
-	//! \return true from the hit to \ref release
+	//! \return true from the hit until the blade is out of the NPC
 	[[nodiscard]] bool isStuck() const { return m_stuck; }
 	
 	//! \return true if the tip moving like this pulls the weapon back
@@ -237,9 +257,20 @@ public:
 		return m_stuck && glm::dot(m_motion, motion) < 0.f;
 	}
 	
+	/*!
+	 * For the fists, which strike without a backswing: resting at the enemy after pulling back is no punch either
+	 *
+	 * \param dt Duration of the motion (s)
+	 * \return true if the fist moving like this can punch
+	 */
+	[[nodiscard]] bool isPunch(const glm::vec3 & motion, float dt) const {
+		return !m_stuck || (!isPullBack(motion) && glm::length(motion) > SwingStartSpeed * dt);
+	}
+	
 private:
 	
 	bool m_stuck = false;
+	float m_out = 0.f; // m moved without touching an NPC
 	glm::vec3 m_motion = glm::vec3(0.f);
 	
 };
@@ -250,9 +281,10 @@ private:
  * The game's heavy strikes take time: the strike animations, and holding the button to charge. A swing takes none of it,
  * so heavy hits landed several times as often as in the game, and enemies made for much later (the king and his guards)
  * were killed with the first long sword (user). Now a hit is as strong as its swing, but takes that much strength, which
- * comes back in the time the game needs for its strongest strike. So the damage over time is at most that of the game's
- * fully charged strikes, however fast the swings follow each other. A light hit takes little: it does not spoil the
- * heavy one after it. The first hit of a fight is not limited.
+ * comes back in the time the game needs for its strongest strike. So the damage over time of heavy hits is at most that of
+ * the game's fully charged strikes, however fast the swings follow each other. Only a series of the weakest hits
+ * (MinRatio) can do a little more, with slow two-handed weapons. A light hit takes little: it does not spoil the heavy one
+ * after it. The first hit of a fight is not limited.
  *
  * It is the player who gets tired, not the hand: hits with either hand count.
  */

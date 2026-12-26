@@ -107,6 +107,11 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #if ARX_HAVE_OPENXR
 #include "vr/VRCombat.h"
 #include "vr/VRControls.h"
+#else
+//! There is no weapon held in VR in builds without VR
+static bool getVRBladeSweep(Vec3f (& /* base */)[2], Vec3f (& /* tip */)[2]) {
+	return false;
+}
 #endif
 
 

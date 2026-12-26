@@ -69,7 +69,8 @@ const float HardHitSpeed = 2.5f;     // m/s for wear and sounds when the weapon 
 const float StrikeContactSpeed = 2.f; // m/s
 
 vr::StrikeWindow g_strikeWindow;
-vr::PullBack g_pullBack;
+vr::PullBack g_pullBack; // Of the weapon
+vr::PullBack g_fistPullBacks[VRHandCount];
 vr::StrikeRecovery g_recovery;
 XrTime g_poseTime = 0; // Of the controller poses in the last frame
 
@@ -186,6 +187,9 @@ void resetSwings() {
 	}
 	g_strikeWindow.clear();
 	g_pullBack.release();
+	for(vr::PullBack & pullBack : g_fistPullBacks) {
+		pullBack.release();
+	}
 	g_bladeSweep = BladeSweep();
 }
 
@@ -281,12 +285,13 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	Vec3f tip = state.grip.position + state.grip.orientation * (config.vr.handOffset + Vec3f(0.f, 0.f, -reach));
 
 	Vec3f motion = swing.tracked ? tip - swing.previous : Vec3f(0.f);
-	if(updateSwing(swing, tip, dt)) {
+	bool started = updateSwing(swing, tip, dt);
+	if(started) {
 		swing.armed = false;
 		g_strikeWindow.clear(); // The strike before is no backswing for this one
-		if(g_pullBack.isStuck() && !isVRBladeInNPC()) {
-			g_pullBack.release();
-		}
+	}
+	if(g_pullBack.isStuck()) {
+		g_pullBack.update(motion, started, isVRBladeInNPC());
 	}
 	if(g_pullBack.isPullBack(motion)) {
 		g_strikeWindow.clear();
@@ -429,8 +434,10 @@ void updateFistSwings(Entity & io, float dt) {
 		const VRHand hand = VRHand(i);
 		const VRHandState & state = g_vr->getInput().getHand(hand);
 		Swing & swing = g_swings[i];
+		vr::PullBack & pullBack = g_fistPullBacks[i];
 		if(!state.grip.valid) {
 			swing = Swing();
+			pullBack.release();
 			continue;
 		}
 
@@ -446,14 +453,17 @@ void updateFistSwings(Entity & io, float dt) {
 			continue;
 		}
 		bool free = isVRFist(hand) && !holding && !g_vr->isBookInHand(); // The book needs both hands
-		if(updateSwing(swing, state.grip.position, dt)) {
+		Vec3f motion = swing.tracked ? state.grip.position - swing.previous : Vec3f(0.f);
+		bool started = updateSwing(swing, state.grip.position, dt);
+		if(started) {
 			if(free) {
 				startStrike(io, WEAPON_BARE, hand);
 			} else {
 				swing.hit = true; // No punch in this swing
 			}
 		}
-		if(!swing.active || swing.hit || !free) {
+		bool punching = swing.active && !swing.hit && free;
+		if(!punching && !pullBack.isStuck()) {
 			continue;
 		}
 
@@ -467,11 +477,17 @@ void updateFistSwings(Entity & io, float dt) {
 		sphere.origin = io.obj->vertexWorldPositions[fist].v;
 		sphere.radius = 15.f;
 		Entity * target = nullptr;
-		if(!CheckAnythingInSphere(sphere, &io, 0, &target)) {
-			continue;
+		bool touching = CheckAnythingInSphere(sphere, &io, 0, &target);
+		if(pullBack.isStuck()) {
+			pullBack.update(motion, started, touching);
+		}
+		if(!punching || !touching || !pullBack.isPunch(motion, dt)) {
+			continue; // Like the weapon: pulling the fist back was a second punch
 		}
 
-		landPunch(io, hand, swing, target, sphere.origin, MATERIAL_FLESH);
+		if(landPunch(io, hand, swing, target, sphere.origin, MATERIAL_FLESH)) {
+			pullBack.strike(motion);
+		}
 
 	}
 
