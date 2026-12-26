@@ -172,6 +172,33 @@ int main() {
 				check(std::abs(drawing.yaw()) < 1.f, "reaching over the shoulder while looking aside does not turn the body");
 			}
 		}
+		/*
+		 * Regression: the hands far to one side of the head, which looks only a little to that side. The body turned to the
+		 * hands, by 84 degrees when bending down to an item with the other hand trailing behind.
+		 */
+		struct Reach { glm::vec3 neck, left, right; };
+		const Reach bending = { glm::vec3(0.f, 1.2f, -0.3f), glm::vec3(-0.25f, 0.7f, 0.f), glm::vec3(0.1f, 0.4f, -0.5f) };
+		const Reach woundUp = { glm::vec3(0.f, 1.5f, 0.08f), glm::vec3(-0.3f, 1.f, -0.1f), glm::vec3(-0.28f, 1.2f, -0.18f) };
+		for(const Reach & reach : { bending, woundUp }) {
+			for(float degrees : { 10.f, 20.f, -10.f, -20.f }) {
+				auto reaching = [&](auto & p, float t) {
+					float there = glm::smoothstep(1.f, 1.4f, t) * (1.f - glm::smoothstep(4.f, 4.4f, t));
+					glm::vec3 left = reach.left, right = reach.right;
+					if(degrees < 0.f) { // The same to the other side
+						std::swap(left, right);
+						left.x = -left.x;
+						right.x = -right.x;
+					}
+					p.hands = { glm::mix(level.left, left, there), glm::mix(level.right, right, there) };
+					p.orientation = yaw(degrees * there);
+					p.head = glm::mix(glm::vec3(0.f, 1.5f, 0.08f), reach.neck, there)
+					         - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				};
+				check(std::abs(run(3.9f, hz, reaching).yaw()) < std::abs(degrees) + 11.f,
+				      "reaching to one side does not turn the body far past the head");
+				check(std::abs(run(7.f, hz, reaching).yaw()) < 2.f, "the body faces ahead again after reaching to one side");
+			}
+		}
 		auto keyboard = run(5.f, hz, [](auto & p, float t) {
 			p.tracked = { false, false };
 			p.turnsBody = false;

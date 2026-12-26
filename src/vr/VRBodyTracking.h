@@ -260,6 +260,7 @@ private:
 		const float HeadTime = 1.f;        // ...and with the head alone, which also just looks around
 		const float NeckLimit = 80.f;      // Degrees the head can turn from the chest...
 		const float LooseNeckLimit = 50.f; // ...and once a hand was not tracked for HeadTime
+		const float PastHead = 10.f;       // Degrees the chest turns past the head to reach the hands
 		const float MaxSpeed = 180.f;      // Degrees per second, faster only to stay with the head
 
 		if(!pose.turnsBody) {
@@ -294,9 +295,15 @@ private:
 		 * With the hands in front of the head, the shoulders are about parallel to the head, turned a little to the hands
 		 * (one of them is mostly ahead, which does not turn the chest as much). With the hands further to the side the
 		 * user looks away from them, the chest stays with the hands.
+		 * Only if it gets to the hands first: if it gets to the head first, it stops about there. Bending down to an item
+		 * with the other hand trailing behind, the hands are 85° off, and looking 10° to that side turned the body to them.
 		 */
 		float share = glm::mix(HandsShare, 1.f, glm::smoothstep(30.f, 60.f, std::abs(handsFromHead)));
-		float error = headError + handsFromHead * share;
+		float toHands = handsFromHead * share;
+		if((headError + toHands) * toHands > 0.f) {
+			toHands = glm::clamp(toHands, -PastHead, PastHead);
+		}
+		float error = headError + toHands;
 		if(!m_recovering && off && m_headingEvidence >= 1.f) {
 			m_recovering = true;
 			m_recoveringError = error;
