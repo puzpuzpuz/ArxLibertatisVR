@@ -145,7 +145,8 @@ void ARX_DAMAGES_UpdateAll();
 float damagePlayer(float dmg, DamageType type, Entity * source = nullptr);
 void damageProp(Entity & prop, float dmg, Entity * source, Spell * spell, DamageType type);
 float damageNpc(Entity & npc, float dmg, Entity * source, Spell * spell, DamageType type, const Vec3f * pos);
-bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source);
+//! \param npcRatio Strike ratio for NPCs, which take the damage of an attack of the source instead of dmg
+bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source, float npcRatio = 1.f);
 void ARX_DAMAGES_ForceDeath(Entity & io_dead, Entity * io_killer);
 void damageCharacter(Entity & entity, float dmg, Entity & source, Spell * spell, DamageType flags, Vec3f * pos);
 

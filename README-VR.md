@@ -171,8 +171,10 @@ your left wrist: press A, or step back out of it, stop and walk into it again. T
 passage or right after arriving. Objects in your hands go into the inventory when the level changes.
 
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
-swings hit harder. A shield held up towards an attacker blocks part of the hit (the Defense skill helps; VR settings →
-Physical shield block). How you hold the weapon and put it away depends on VR settings → Weapon auto-hold:
+swings hit harder. A heavy hit takes strength, which comes back in about three seconds (longer with two-handed weapons):
+until then your hits are weaker, however hard you swing. A shield held up towards an attacker blocks part of the hit (the
+Defense skill helps; VR settings → Physical shield block). How you hold the weapon and put it away depends on VR settings
+→ Weapon auto-hold:
 
 - **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts
   it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with that hand (also

@@ -20,7 +20,6 @@
 #include "vr/VRCombat.h"
 
 #include <algorithm>
-#include <deque>
 #include <string_view>
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -58,64 +57,30 @@
 #include "vr/VRCamera.h"
 #include "vr/VRControls.h"
 #include "vr/VRGrab.h"
+#include "vr/VRSwing.h"
 #include "vr/VRSystem.h"
 
 namespace {
 
-const float SwingStartSpeed = 1.5f;  // m/s
-const float SwingEndSpeed = 0.8f;    // m/s
-const float SwingEndTime = 0.15f;    // s below the end speed
-const float SwingTurnRatio = 0.3f;   // of the peak speed: the turning point of quick strikes
-const float SwingTurnTime = 0.05f;   // s below the turning speed
+using vr::Swing;
+
 const float HardHitSpeed = 2.5f;     // m/s for wear and sounds when the weapon hits walls and objects
-/*
- * A weapon swing only strikes after a real backswing, judged from the last moment of the movement of the tip
- * (StrikeWindow): either a short one that is very fast (a flick of 10 cm) or a wide one that can be slower, and
- * anything in between. Moving the arm around with the weapon, adjusting the grip, a twitch or the weapon resting on
- * an enemy start swings too but do not strike. The whole swing counted before: slow movements added up, and 3 m/s
- * at the tip were reached by just moving the arm (user).
- */
-const float StrikeWindow = 0.25f;     // s
-const float FastStrikeSpeed = 6.f;    // m/s peak at the tip...
-const float FastStrikeDistance = 0.1f; // ...for a backswing this short (m)
-const float WideStrikeSpeed = 4.f;    // m/s peak at the tip...
-const float WideStrikeDistance = 0.6f; // ...for a backswing this wide
 //! When the weapon touches something: slower is resting or pushing it against the target, not hitting
 const float StrikeContactSpeed = 2.f; // m/s
 
-/*
- * How hard a swing is: from its peak speed and the distance it travelled so far (a short flick is a light hit,
- * a big fast swing a heavy one), in meters at the tracked point
- */
-struct SwingScale {
-	float lightSpeed;    // m/s, up to which a swing is a quick strike of the game
-	float heavySpeed;    // m/s for a fully charged strike (a heavy hit)
-	float lightDistance; // m, up to which a swing is a quick strike
-	float heavyDistance; // m for a fully charged strike
-};
-const SwingScale WeaponSwing = { 9.f, 18.f, 0.8f, 2.f }; // Near the tip of the blade (measured: normal 7-10 m/s, 0.7-1 m)
-const SwingScale FistSwing = { 5.f, 11.f, 0.4f, 1.2f };
+vr::StrikeWindow g_strikeWindow;
+vr::PullBack g_pullBack;
+vr::StrikeRecovery g_recovery;
+XrTime g_poseTime = 0; // Of the controller poses in the last frame
 
-struct Swing {
-	bool tracked = false;
-	Vec3f previous = Vec3f(0.f); // Tracking space, meters
-	float speed = 0.f;
-	bool active = false;
-	bool hit = false;
-	bool hard = false; // Fast enough for wear and sounds on walls and objects
-	bool armed = false; // Weapons: the backswing was big enough to strike (see isStrikeBackswing)
-	float slowTime = 0.f;
-	float peakSpeed = 0.f; // Of the current swing
-	float distance = 0.f;  // Travelled in the current swing
+//! The swing of the last strike, for the log
+struct StrikeInfo {
+	float peakSpeed = 0.f;
+	float distance = 0.f;
+	float swingRatio = 0.f; // Without the recovery
+	float maxRatio = 0.f;   // Of the recovery
 };
-
-//! The recent movement of the weapon tip: path and speed of each frame within the StrikeWindow
-struct StrikeSample {
-	float duration;
-	float distance;
-	float speed;
-};
-std::deque<StrikeSample> g_strikeSamples;
+StrikeInfo g_lastStrike;
 
 /*!
  * The blade of the held weapon in the world, this frame and the last, so that the hits of a swing are where the blade
@@ -128,36 +93,6 @@ struct BladeSweep {
 	Vec3f tip[2];          // The point of the weapon farthest from the grip
 };
 BladeSweep g_bladeSweep;
-
-void addStrikeSample(float duration, float distance, float speed) {
-	g_strikeSamples.push_back({ duration, distance, speed });
-	float total = 0.f;
-	for(const StrikeSample & sample : g_strikeSamples) {
-		total += sample.duration;
-	}
-	while(g_strikeSamples.size() > 1 && total - g_strikeSamples.front().duration >= StrikeWindow) {
-		total -= g_strikeSamples.front().duration;
-		g_strikeSamples.pop_front();
-	}
-}
-
-/*!
- * Is the recent movement of the weapon tip a backswing that strikes: the faster it was, the shorter it may be (from
- * FastStrikeDistance at FastStrikeSpeed to WideStrikeDistance at WideStrikeSpeed, none slower)
- */
-bool isStrikeBackswing() {
-	float distance = 0.f;
-	float peak = 0.f;
-	for(const StrikeSample & sample : g_strikeSamples) {
-		distance += sample.distance;
-		peak = std::max(peak, sample.speed);
-	}
-	if(peak < WideStrikeSpeed) {
-		return false;
-	}
-	float fast = glm::clamp((peak - WideStrikeSpeed) / (FastStrikeSpeed - WideStrikeSpeed), 0.f, 1.f);
-	return distance >= WideStrikeDistance + (FastStrikeDistance - WideStrikeDistance) * fast;
-}
 
 Swing g_swings[VRHandCount];
 
@@ -217,19 +152,16 @@ float getReach(const EERIE_3DOBJ & object) {
 }
 
 /*!
- * Strike ratio (damage multiplier), like the charge of the game's strikes
+ * Strike ratio (damage multiplier) of a swing now: as hard as the swing, limited by the last hits
  *
- * The game has no stamina: a strike is quick (ratio 0.1, about 0.2 for a normal click) or charged up to 1.5 s (ratio 1, a
- * heavy hit). Here normal swings are normal clicks, short taps weaker, only big and fast swings are heavy hits.
+ * \param maxRatio The strongest it can be otherwise
  */
-float strikeRatio(const Swing & swing, const SwingScale & scale) {
-	float speed = glm::clamp((swing.peakSpeed - scale.lightSpeed) / (scale.heavySpeed - scale.lightSpeed), 0.f, 1.f);
-	float distance = glm::clamp((swing.distance - scale.lightDistance) / (scale.heavyDistance - scale.lightDistance),
-	                            0.f, 1.f);
-	// A normal swing is like a normal click of the game (about 0.2: the strike start animation charges a little),
-	// only taps are weaker
-	float normal = 0.1f + 0.1f * glm::clamp(swing.peakSpeed / scale.lightSpeed, 0.f, 1.f);
-	return normal + (1.f - normal) * speed * speed * distance * distance;
+float limitStrikeRatio(const Swing & swing, const vr::SwingScale & scale, float maxRatio = 1.f) {
+	g_lastStrike.peakSpeed = swing.peakSpeed;
+	g_lastStrike.distance = swing.distance;
+	g_lastStrike.swingRatio = std::min(vr::getStrikeRatio(swing, scale), maxRatio);
+	g_lastStrike.maxRatio = g_recovery.getMaxRatio();
+	return std::min(g_lastStrike.swingRatio, g_lastStrike.maxRatio);
 }
 
 void strikeSpeak(Entity & io) {
@@ -248,62 +180,12 @@ void strikeSpeak(Entity & io) {
 	ARX_SPEECH_AddSpeech(io, speech, ANIM_TALK_NEUTRAL, ARX_SPEECH_FLAG_NOTEXT);
 }
 
-/*!
- * Update the swing of a tracked point (tracking space, meters)
- *
- * \return true when a swing starts
- */
-bool updateSwing(Swing & swing, const Vec3f & position, float dt) {
-
-	if(!swing.tracked || dt <= 0.f) {
-		swing = Swing();
-		swing.tracked = true;
-		swing.previous = position;
-		return false;
-	}
-
-	float step = glm::distance(position, swing.previous);
-	swing.previous = position;
-	swing.speed += (step / dt - swing.speed) * 0.5f; // A little smoothing against tracking jitter
-
-	if(!swing.active) {
-		if(swing.speed > SwingStartSpeed) {
-			swing.active = true;
-			swing.hit = false;
-			swing.hard = false;
-			swing.slowTime = 0.f;
-			swing.peakSpeed = swing.speed;
-			swing.distance = step;
-			return true;
-		}
-		return false;
-	}
-
-	swing.peakSpeed = std::max(swing.peakSpeed, swing.speed);
-	swing.distance += step;
-
-	/*
-	 * The swing ends when the hand stops, or when it slows down a lot compared to the peak: at the turning point of
-	 * quick strikes (jab, pull back, jab), which do not stop long enough, so that each one can hit
-	 */
-	if(swing.speed < SwingEndSpeed || swing.speed < swing.peakSpeed * SwingTurnRatio) {
-		swing.slowTime += dt;
-		float endTime = (swing.speed < SwingEndSpeed) ? SwingEndTime : SwingTurnTime;
-		if(swing.slowTime > endTime) {
-			swing.active = false;
-		}
-	} else {
-		swing.slowTime = 0.f;
-	}
-
-	return false;
-}
-
 void resetSwings() {
 	for(Swing & swing : g_swings) {
 		swing = Swing();
 	}
-	g_strikeSamples.clear();
+	g_strikeWindow.clear();
+	g_pullBack.release();
 	g_bladeSweep = BladeSweep();
 }
 
@@ -387,7 +269,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	Swing & swing = g_swings[hand];
 	if(!state.grip.valid) {
 		swing = Swing();
-		g_strikeSamples.clear();
+		g_strikeWindow.clear();
 		g_bladeSweep = BladeSweep();
 		return;
 	}
@@ -398,18 +280,24 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	float reach = getReach(*weapon.obj) * weapon.scale * 0.8f / (100.f * config.vr.worldScale);
 	Vec3f tip = state.grip.position + state.grip.orientation * (config.vr.handOffset + Vec3f(0.f, 0.f, -reach));
 
-	float step = swing.tracked ? glm::distance(tip, swing.previous) : 0.f;
+	Vec3f motion = swing.tracked ? tip - swing.previous : Vec3f(0.f);
 	if(updateSwing(swing, tip, dt)) {
 		swing.armed = false;
+		g_strikeWindow.clear(); // The strike before is no backswing for this one
+		if(g_pullBack.isStuck() && !isVRBladeInNPC()) {
+			g_pullBack.release();
+		}
 	}
-	if(dt > 0.f) {
-		addStrikeSample(dt, step, swing.speed);
+	if(g_pullBack.isPullBack(motion)) {
+		g_strikeWindow.clear();
+	} else if(dt > 0.f) {
+		g_strikeWindow.add(dt, glm::length(motion), swing.speed);
 	}
 	if(!swing.active) {
 		return;
 	}
 	if(!swing.armed) {
-		if(!isStrikeBackswing()) {
+		if(!g_strikeWindow.isBackswing()) {
 			return; // No backswing yet: not a strike (no damage, wear, sparks or sounds)
 		}
 		swing.armed = true;
@@ -425,10 +313,12 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		io.isHit = false;
 	}
 
-	player.m_strikeAimRatio = strikeRatio(swing, WeaponSwing);
+	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::getWeaponSwingScale(reach));
 	// Damage once per swing, then only the effects (sparks, blood) like the game
 	if(ARX_EQUIPMENT_Strike_Check(&io, &weapon, player.m_strikeAimRatio, swing.hit ? 1 : 0) && !swing.hit) {
 		swing.hit = true;
+		g_pullBack.strike(motion);
+		g_recovery.strike(player.m_strikeAimRatio);
 		landStrike(io, hand);
 	}
 
@@ -440,13 +330,13 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
  * \param target   What is hit, if known
  * \param position Where
  * \param material What hits it (the fist is flesh)
- * \param maxRatio The strongest it can be (see strikeRatio)
+ * \param maxRatio The strongest it can be (see limitStrikeRatio)
  * \return true if it hit
  */
 bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const Vec3f & position, Material material,
                float maxRatio = 1.f) {
 
-	player.m_strikeAimRatio = std::min(strikeRatio(swing, FistSwing), maxRatio);
+	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::FistSwing, maxRatio);
 	float damage = (player.m_miscFull.damages + 1.f) * player.m_strikeAimRatio;
 	bool hit = false;
 	g_playerPunching = true; // Smashes limbs like a blunt weapon (see ARX_NPC_TryToCutSomething)
@@ -454,19 +344,21 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 		// The weapon is in its sheath: punch without its damage bonus (the game's punches use the full attack)
 		if(target && (target->ioflags & IO_NPC)) {
 			Vec3f at = position;
-			ARX_EQUIPMENT_ComputeDamages(&io, target, getBareHandRatio(), &at);
+			ARX_EQUIPMENT_ComputeDamages(&io, target, getBareHandRatio() * player.m_strikeAimRatio, &at);
 			hit = true;
 		}
 	} else if(target && (target->ioflags & IO_NPC)) {
 		/*
 		 * The NPC hit, with where it was hit: tryToDoDamage gives no position, a part was cut off where the NPC stands
-		 * (a leg smashed by a punch at the head, user). The same damage as tryToDoDamage gives NPCs (ratio 1).
+		 * (a leg smashed by a punch at the head, user).
+		 * As hard as the swing: the game's punches always do the full damage to NPCs, but take a second each. Here
+		 * a light tap did it too, several times a second.
 		 */
 		Vec3f at = position;
-		ARX_EQUIPMENT_ComputeDamages(&io, target, 1.f, &at);
+		ARX_EQUIPMENT_ComputeDamages(&io, target, player.m_strikeAimRatio, &at);
 		hit = true;
 	} else {
-		hit = tryToDoDamage(position, damage, 40.f, io);
+		hit = tryToDoDamage(position, damage, 40.f, io, player.m_strikeAimRatio);
 	}
 	g_playerPunching = false;
 if(!hit) {
@@ -474,6 +366,7 @@ if(!hit) {
 	}
 
 	swing.hit = true;
+	g_recovery.strike(player.m_strikeAimRatio);
 	ParticleSparkSpawnContinous(position, unsigned(damage), Color3f(0.45f, 0.1f, 0.f).toRGB());
 	if(target) {
 		ARX_SOUND_PlayCollision(target->material, material, 1.f, 1.f, position, nullptr);
@@ -1061,6 +954,7 @@ void updateMagicGlow(const Entity & io) {
 
 void resetVRCombatLevelState() {
 	g_archery = Archery();
+	g_recovery.reset();
 	g_heldTorch = EntityHandle();
 	g_torchHand = VRHandCount;
 	g_torchStowArmed = false;
@@ -1113,6 +1007,18 @@ bool getVRTorchLight(Vec3f & position) {
 
 bool isVRMeleeActive() {
 	return isVRMotionControlled() && g_vr;
+}
+
+void logVRHit(const Entity & target, float ratio, float damage) {
+	
+	if(!isVRMeleeActive() || !(target.ioflags & IO_NPC)) {
+		return;
+	}
+	
+	LogInfo << "VR hit: " << target.idString() << ", swing " << g_lastStrike.peakSpeed << " m/s, "
+	        << g_lastStrike.distance << " m, strength " << g_lastStrike.swingRatio << " (at most "
+	        << g_lastStrike.maxRatio << "), ratio " << ratio << ", damage " << damage << " of "
+	        << target._npcdata->lifePool.current << " life";
 }
 
 bool getVRBladeSweep(Vec3f (&base)[2], Vec3f (&tip)[2]) {
@@ -1308,9 +1214,25 @@ bool getVRWeaponHandleOffset(VRHand hand, float & offset) {
 	return true;
 }
 
+/*!
+ * Time between the controller poses of the last frame and of this one (s)
+ *
+ * Not getFrameDuration(): that is the period of the display also when frames are dropped, so at half of the frame rate
+ * swings looked twice as fast and hit harder.
+ *
+ * \return 0 if there is no usable last frame
+ */
+static float updatePoseTime() {
+	XrTime time = g_vr->getTrackingTime();
+	float dt = (g_poseTime > 0) ? float(double(time - g_poseTime) * 1e-9) : 0.f;
+	g_poseTime = time;
+	return (dt > 0.f && dt < 1.f) ? dt : 0.f;
+}
+
 void updateVRCombat() {
 
 	Entity * io = entities.player();
+	float dt = g_vr ? updatePoseTime() : 0.f;
 	bool canFight = ARXmenu.mode() == Mode_InGame && !BLOCK_PLAYER_CONTROLS && player.lifePool.current > 0.f;
 	if(!isVRMotionControlled() || !g_vr || !io || !io->obj || !canFight) {
 		resetSwings();
@@ -1323,12 +1245,13 @@ void updateVRCombat() {
 	updateTorch(*io);
 	updateMagicGlow(*io);
 	
-	float dt = g_vr->getFrameDuration();
 	WeaponType type = ARX_EQUIPMENT_GetPlayerWeaponType();
 
 	// The fists punch whenever no weapon is drawn: without a weapon, or with it (or a bow) in its sheath. A weapon kept
 	// in the hand that does not cast strikes while casting (user request, see leaveVRCombatModeForMagic).
 	bool drawn = ((player.Interface & INTER_COMBATMODE) || isVRWeaponKeptForMagic()) && type != WEAPON_BARE;
+	g_recovery.update(dt, drawn ? vr::StrikeRecovery::WeaponStrikeTime + toS(player.Full_AimTime)
+	                            : vr::StrikeRecovery::PunchTime);
 	if(!drawn || type != WEAPON_BOW) {
 		if(g_archery.nocked) {
 			dropArrow(*io); // The bow was put away (the game also unlinks the arrow)

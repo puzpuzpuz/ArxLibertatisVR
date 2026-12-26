@@ -1215,7 +1215,7 @@ static bool SphereInIO(Entity * io, const Sphere & sphere) {
 	return false;
 }
 
-bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source) {
+bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source, float npcRatio) {
 	
 	bool ret = false;
 	for(Entity & entity : entities.inScene(IO_NPC | IO_FIX)) {
@@ -1237,7 +1237,7 @@ bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source) 
 		
 		if(closerThan(pos, entity.pos, threshold) && SphereInIO(&entity, Sphere(pos, rad))) {
 			if(entity.ioflags & IO_NPC) {
-				ARX_EQUIPMENT_ComputeDamages(&source, &entity, 1.f);
+				ARX_EQUIPMENT_ComputeDamages(&source, &entity, npcRatio);
 				ret = true;
 			}
 			if(entity.ioflags & IO_FIX) {
