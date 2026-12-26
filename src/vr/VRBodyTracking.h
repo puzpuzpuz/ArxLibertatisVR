@@ -73,7 +73,7 @@ public:
 
 		// Accumulate displacement, not speed: slow deliberate turns count too.
 		// Shared angular motion gives immediate response during coordinated turns.
-		if(turning) {
+		if(pose.turnsBody && turning) {
 			m_turnIdle = 0.f;
 			m_pendingYaw += headTurn;
 			if(m_turning || std::abs(m_pendingYaw) >= 5.f) {
@@ -81,7 +81,7 @@ public:
 				m_pendingYaw = 0.f;
 				m_turning = true;
 			}
-		} else if((m_turnIdle += dt) > 0.12f || !both) {
+		} else if(!pose.turnsBody || (m_turnIdle += dt) > 0.12f || !both) {
 			m_pendingYaw = 0.f;
 			m_turning = false;
 		}
@@ -287,9 +287,16 @@ private:
 		bool off = handsTell ? (headError * handError > 0.f && std::abs(headError) > DeadZone
 		                        && std::abs(handError) > HandsDeadZone)
 		                     : !both && std::abs(headError) > HeadDeadZone;
-		// Fades instead of starting again: a swing takes the hands out of the way for a moment
+		// Signed and fading instead of starting again: opposite swings cancel, a brief swing does not reset a real turn
 		const float rate = handsTell ? 1.f / HandsTime : 1.f / HeadTime;
-		m_headingEvidence = glm::clamp(m_headingEvidence + (off ? rate : -1.f / HandsTime) * dt, 0.f, 1.f);
+		if(off) {
+			m_headingEvidence = glm::clamp(m_headingEvidence + std::copysign(rate * dt, headError), -1.f, 1.f);
+		} else {
+			float decay = dt / HandsTime;
+			m_headingEvidence = std::abs(m_headingEvidence) > decay
+			                    ? m_headingEvidence - std::copysign(decay, m_headingEvidence)
+			                    : 0.f;
+		}
 
 		/*
 		 * With the hands in front of the head, the shoulders are about parallel to the head, turned a little to the hands
@@ -300,18 +307,22 @@ private:
 		 */
 		float share = glm::mix(HandsShare, 1.f, glm::smoothstep(30.f, 60.f, std::abs(handsFromHead)));
 		float toHands = handsFromHead * share;
-		if((headError + toHands) * toHands > 0.f) {
+		float direction = m_recovering ? m_recoveringError : headError;
+		if(direction * toHands > 0.f) {
 			toHands = glm::clamp(toHands, -PastHead, PastHead);
 		}
 		float error = headError + toHands;
-		if(!m_recovering && off && m_headingEvidence >= 1.f) {
+		bool canRecover = handsTell || m_handsLost >= HeadTime;
+		if(!m_recovering && off && canRecover && std::abs(m_headingEvidence) >= 1.f && m_headingEvidence * headError > 0.f) {
 			m_recovering = true;
 			m_recoveringError = error;
 		}
 		float turn = 0.f;
 		if(m_recovering) {
 			// Once started, settle fully instead of leaving the dead zone behind
-			if(std::abs(error) < 0.1f || error * m_recoveringError < 0.f) {
+			if(!canRecover) {
+				m_recovering = false;
+			} else if(std::abs(error) < 0.1f || error * m_recoveringError < 0.f) {
 				m_recovering = false;
 				m_headingEvidence = 0.f;
 			} else {
@@ -324,7 +335,7 @@ private:
 		float twist = std::abs(headError - turn) - (m_handsLost < HeadTime ? NeckLimit : LooseNeckLimit);
 		if(twist > 0.f) {
 			float limit = MaxSpeed * dt + std::abs(headTurn);
-			turn = glm::clamp(turn + std::copysign(twist, headError), -limit, limit);
+			turn = glm::clamp(turn + std::copysign(twist, headError - turn), -limit, limit);
 		}
 
 		if(turn != 0.f) {
@@ -359,7 +370,7 @@ private:
 	std::array<float, 2> m_handSpeed = {};
 	float m_pendingYaw = 0.f;
 	float m_turnIdle = 0.f;
-	float m_headingEvidence = 0.f; //!< That the chest faces the wrong way, a correction starts at 1
+	float m_headingEvidence = 0.f; //!< That the chest faces the wrong way (signed), a correction starts at ±1
 	bool m_recovering = false;
 	float m_recoveringError = 0.f; //!< Degrees left of the correction in the last frame
 	float m_handsLost = 0.f; //!< s since both hands were last tracked

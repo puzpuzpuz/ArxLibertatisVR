@@ -199,12 +199,68 @@ int main() {
 				check(std::abs(run(7.f, hz, reaching).yaw()) < 2.f, "the body faces ahead again after reaching to one side");
 			}
 		}
+		/*
+		 * Regression: when the hands are between the body and the head, slight hand motion as the body reaches them
+		 * must stop recovery at the hands instead of clamping toHands and continuing all the way to the head.
+		 */
+		for(float sign : { 1.f, -1.f }) {
+			auto handsBetween = run(4.f, hz, [&](auto & p, float t) {
+				float headDeg = sign * 75.f;
+				float handsDeg = sign * (20.f + 3.f * std::sin(t * 3.f));
+				p.orientation = yaw(headDeg);
+				p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				glm::quat hq = yaw(handsDeg);
+				p.rotations = { hq, hq };
+				for(auto & h : p.hands) { h = hq * h; }
+			});
+			check(std::abs(handsBetween.yaw()) < 35.f,
+			      "recovery toward hands between body and head stops at the hands despite hand sway");
+			auto drawMidRecovery = run(3.f, hz, [&](auto & p, float t) {
+				p.orientation = yaw(sign * 70.f);
+				p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				glm::quat hq = yaw(sign * 20.f);
+				p.rotations = { hq, hq };
+				for(auto & h : p.hands) { h = hq * h; }
+				if(t > 0.45f) {
+					p.hands[1] = vr::BodyTracking::neck(standing()) + glm::vec3(0.14f, 0.05f, 0.14f);
+				}
+			});
+			check(std::abs(drawMidRecovery.yaw()) < 25.f,
+			      "reaching over the shoulder during recovery does not pull the body to the head");
+			auto dropoutMidRecovery = run(3.f, hz, [&](auto & p, float t) {
+				p.orientation = yaw(sign * 70.f);
+				p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				glm::quat hq = yaw(sign * 20.f);
+				p.rotations = { hq, hq };
+				for(auto & h : p.hands) { h = hq * h; }
+				p.tracked[0] = t < 0.45f || t > 0.65f;
+			});
+			check(std::abs(dropoutMidRecovery.yaw()) < 25.f,
+			      "brief hand loss during recovery does not pull the body to the head");
+		}
 		auto keyboard = run(5.f, hz, [](auto & p, float t) {
 			p.tracked = { false, false };
 			p.turnsBody = false;
 			p.orientation = yaw(std::min(t, 1.f) * 120.f);
 		});
 		check(keyboard.yaw() == 0.f, "the head does not turn the player with the keyboard and the mouse");
+		auto keyboardTracked = run(3.f, hz, [](auto & p, float t) {
+			auto q = yaw(std::min(t, 1.f) * 60.f);
+			p.turnsBody = false;
+			p.orientation = q;
+			p.rotations = { q, q };
+			for(auto & h : p.hands) { h = q * h; }
+		});
+		check(keyboardTracked.yaw() == 0.f, "turnsBody=false prevents shared turns even when hands are tracked");
+		auto alternatingSwings = run(5.f, hz, [](auto & p, float t) {
+			float s = std::sin(t * 2.f * 3.14159265f / 0.6f);
+			p.orientation = yaw(18.f * s);
+			p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+			glm::quat hq = yaw(28.f * s);
+			for(auto & h : p.hands) { h = hq * h; }
+		});
+		check(std::abs(alternatingSwings.yaw()) < 0.001f,
+		      "alternating left and right swings shorter than HandsTime cancel out");
 		// The weapon swings from side to side, 0.4 s each, while the head follows the opponent
 		for(const Stance & stance : { level, swordAhead, otherLow, farAhead }) {
 			auto duel = run(12.f, hz, [&](auto & p, float t) {
