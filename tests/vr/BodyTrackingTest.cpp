@@ -142,6 +142,53 @@ int main() {
 			p.rotations[1] = yaw(70.f * std::sin(t * 7.f));
 		});
 		check(std::abs(swings.yaw()) < 0.001f, "swinging a weapon keeps the body still");
+		// Regressions: only the head turns, by up to 75 degrees and back, in poses that are not even on both sides
+		struct Stance { glm::vec3 left, right; };
+		const Stance level = { glm::vec3(-0.25f, 1.1f, -0.35f), glm::vec3(0.25f, 1.1f, -0.35f) };
+		const Stance swordAhead = { glm::vec3(-0.18f, 1.1f, -0.18f), glm::vec3(0.16f, 1.2f, -0.48f) };
+		const Stance otherLow = { glm::vec3(-0.25f, 0.8f, -0.05f), glm::vec3(0.16f, 1.2f, -0.48f) };
+		const Stance farAhead = { glm::vec3(-0.22f, 0.9f, -0.1f), glm::vec3(0.12f, 1.3f, -0.6f) };
+		const Stance hanging = { glm::vec3(-0.24f, 0.8f, 0.03f), glm::vec3(0.24f, 0.8f, 0.03f) };
+		const Stance aiming = { glm::vec3(0.02f, 1.4f, -0.65f), glm::vec3(0.12f, 1.45f, -0.08f) };
+		for(const Stance & stance : { level, swordAhead, otherLow, farAhead, hanging, aiming }) {
+			for(float degrees : { -75.f, -45.f, -25.f, 25.f, 45.f, 75.f }) {
+				auto aside = [&](auto & p, float t) {
+					p.hands = { stance.left, stance.right };
+					p.orientation = yaw(degrees * glm::smoothstep(1.f, 1.4f, t) * (1.f - glm::smoothstep(4.f, 4.4f, t)));
+					p.head = glm::vec3(0.f, 1.6f, 0.f) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				};
+				auto looking = [&](float seconds) { return std::abs(run(seconds, hz, aside).yaw()); };
+				check(looking(3.9f) < 1.f, "looking aside does not turn the body, whatever the hands hold");
+				check(looking(7.f) < 1.f, "the body still faces ahead after looking aside");
+				auto handLost = run(3.f, hz, [&](auto & p, float t) {
+					aside(p, t);
+					p.tracked[0] = t < 2.f || t > 2.6f;
+				});
+				check(std::abs(handLost.yaw()) < 1.f, "losing a hand for a moment while looking aside does not turn the body");
+				auto drawing = run(3.9f, hz, [&](auto & p, float t) {
+					aside(p, t);
+					p.hands[1] = glm::mix(p.hands[1], glm::vec3(0.14f, 1.65f, 0.14f), glm::smoothstep(2.f, 2.4f, t));
+				});
+				check(std::abs(drawing.yaw()) < 1.f, "reaching over the shoulder while looking aside does not turn the body");
+			}
+		}
+		auto keyboard = run(5.f, hz, [](auto & p, float t) {
+			p.tracked = { false, false };
+			p.turnsBody = false;
+			p.orientation = yaw(std::min(t, 1.f) * 120.f);
+		});
+		check(keyboard.yaw() == 0.f, "the head does not turn the player with the keyboard and the mouse");
+		// The weapon swings from side to side, 0.4 s each, while the head follows the opponent
+		for(const Stance & stance : { level, swordAhead, otherLow, farAhead }) {
+			auto duel = run(12.f, hz, [&](auto & p, float t) {
+				float swing = std::sin(t * 8.f);
+				p.hands = { stance.left, stance.right + glm::vec3(0.35f * swing, 0.f, -0.05f * swing) };
+				p.rotations[1] = yaw(60.f * swing);
+				p.orientation = yaw(20.f * std::sin(t * 1.7f));
+				p.head = glm::vec3(0.f, 1.6f, 0.f) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+			});
+			check(std::abs(duel.yaw()) < 1.f, "swinging a weapon does not twist the body");
+		}
 		auto tinyTurn = run(5.f, hz, [](auto & p, float t) {
 			auto q = yaw(std::min(t, 2.f) * 2.f);
 			p.orientation = q;

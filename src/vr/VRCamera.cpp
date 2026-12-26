@@ -580,6 +580,7 @@ Vec3f takeVRRoomScaleMovement() {
 		pose.hands[hand] = g_referenceYawInverse * (state.grip.position - reference);
 		pose.rotations[hand] = g_referenceYawInverse * state.grip.orientation;
 	}
+	pose.turnsBody = isVRMotionControlled();
 	float dt = g_lastBodyTrackingTime ? float(time - g_lastBodyTrackingTime) * 1e-9f : 0.f;
 	bool reset = g_bodyTrackingNeedsReset || dt <= 0.f || dt > 0.25f;
 	g_lastBodyTrackingTime = time;
