@@ -6,6 +6,7 @@
 #ifndef ARX_VR_VRBODYTRACKING_H
 #define ARX_VR_VRBODYTRACKING_H
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -22,6 +23,8 @@ struct BodyObservation {
 	std::array<glm::vec3, 2> hands = { glm::vec3(0.f), glm::vec3(0.f) };
 	std::array<glm::quat, 2> rotations = { glm::quat(1.f, 0.f, 0.f, 0.f), glm::quat(1.f, 0.f, 0.f, 0.f) };
 	std::array<bool, 2> tracked = {};
+	//! The body turns with the user. Not with the keyboard and the mouse: they turn the player, the head only looks around
+	bool turnsBody = true;
 };
 
 class BodyTracking {
@@ -70,7 +73,7 @@ public:
 
 		// Accumulate displacement, not speed: slow deliberate turns count too.
 		// Shared angular motion gives immediate response during coordinated turns.
-		if(turning) {
+		if(pose.turnsBody && turning) {
 			m_turnIdle = 0.f;
 			m_pendingYaw += headTurn;
 			if(m_turning || std::abs(m_pendingYaw) >= 5.f) {
@@ -78,11 +81,11 @@ public:
 				m_pendingYaw = 0.f;
 				m_turning = true;
 			}
-		} else if((m_turnIdle += dt) > 0.12f || !both) {
+		} else if(!pose.turnsBody || (m_turnIdle += dt) > 0.12f || !both) {
 			m_pendingYaw = 0.f;
 			m_turning = false;
 		}
-		recoverHeading(pose, both, dt);
+		followHeading(pose, both, headTurn, dt);
 
 		// A stance is an absolute position, not an integral of whichever head
 		// deltas happened to agree with the hands. In an upright posture the
@@ -177,29 +180,61 @@ public:
 
 	[[nodiscard]] glm::vec2 root() const { return m_root; }
 	[[nodiscard]] float yaw() const { return m_yaw; }
-	/*!
-	 * Shortest horizontal distance between the hands for their left-to-right span to give the heading (meters): the
-	 * hands are often held close to the body and to each other, 18 to 20 cm apart did not turn a body 65° off (log)
-	 */
-	static constexpr float MinHandSpan = 0.08f;
+
+	//! How far the chest is turned from the head towards the hands, with the hands in front of the head
+	static constexpr float HandsShare = 0.35f;
+
+	//! Where the head faces (degrees, like yaw()), also looking down at the belt or straight up
+	[[nodiscard]] static float headHeading(const BodyObservation & pose) {
+		glm::vec3 forward = pose.orientation * glm::vec3(0.f, 0.f, -1.f);
+		glm::vec3 up = pose.orientation * glm::vec3(0.f, 1.f, 0.f);
+		return headingOf(horizontal(forward - up * forward.y));
+	}
 
 	/*!
-	 * Where the user faces now (degrees, like yaw()): the left-to-right span of the hands when they are held in front
-	 * and agree with the head, else the head. For a rebase after the body was not followed (cutscenes, pauses).
+	 * Where the chest faces according to the hands (degrees, like yaw()): so that each hand is about 20 cm to its side of
+	 * it, whether it is far ahead or hangs down. The line between the hands and the middle between them are not enough:
+	 * with the sword hand ahead of the other one they are up to 50° and 20° off.
+	 *
+	 * \return false if the hands do not tell: not tracked, one of them over the shoulder or at the neck, or crossed close
+	 *         to the chest
+	 */
+	[[nodiscard]] static bool handsHeading(const BodyObservation & pose, float & heading) {
+		const float ToSide = 0.2f;
+		glm::vec2 facing(0.f);
+		for(size_t hand = 0; hand < 2; hand++) {
+			glm::vec3 fromNeck = pose.hands[hand] - neck(pose);
+			glm::vec2 offset = horizontal(fromNeck);
+			float distance = glm::length(offset);
+			if(!pose.tracked[hand] || (fromNeck.y > -0.1f && distance < 0.25f)) {
+				return false;
+			}
+			// Turn the direction to the hand back by the angle at which it is seen from the chest
+			float side = std::min(ToSide / std::max(distance, 0.001f), 1.f);
+			float ahead = std::sqrt(1.f - side * side);
+			facing += offset * ahead + glm::vec2(offset.y, -offset.x) * (hand == 0 ? -side : side);
+		}
+		if(glm::length(facing) < 0.15f) {
+			return false;
+		}
+		heading = headingOf(facing);
+		return true;
+	}
+
+	/*!
+	 * Where the user faces now (degrees, like yaw()): the head, turned a little to the hands when they are held in front
+	 * of it. For a rebase after the body was not followed (cutscenes, pauses).
 	 */
 	[[nodiscard]] static float heading(const BodyObservation & pose) {
-		glm::vec3 forward = pose.orientation * glm::vec3(0.f, 0.f, -1.f);
-		float headYaw = glm::degrees(std::atan2(-forward.x, -forward.z));
-		if(pose.tracked[0] && pose.tracked[1]) {
-			glm::vec3 span = pose.hands[1] - pose.hands[0];
-			float width = glm::length(horizontal(span));
-			float handYaw = glm::degrees(std::atan2(-span.z, span.x));
-			if(width > MinHandSpan && width < 0.9f && std::abs(span.y) < 0.3f
-			   && std::abs(std::remainder(headYaw - handYaw, 360.f)) < 25.f) {
-				return handYaw;
+		float head = headHeading(pose);
+		float hands;
+		if(handsHeading(pose, hands)) {
+			float handsFromHead = std::remainder(hands - head, 360.f);
+			if(std::abs(handsFromHead) < 25.f) {
+				return head + handsFromHead * HandsShare;
 			}
 		}
-		return headYaw;
+		return head;
 	}
 
 	// A rotating head moves the eyes around the neck even with planted feet.
@@ -208,47 +243,111 @@ public:
 	}
 
 private:
-	void recoverHeading(const BodyObservation & pose, bool both, float dt) {
-		// Wrist rotations alone cannot provide a lasting body heading: gestures,
-		// delayed hands and tracking loss discard part of an integrated turn.
-		// Use the left-to-right hand span when it agrees with the head instead.
-		glm::vec3 span = pose.hands[1] - pose.hands[0];
-		glm::vec3 forward = pose.orientation * glm::vec3(0.f, 0.f, -1.f);
-		float width = glm::length(horizontal(span));
-		float headYaw = glm::degrees(std::atan2(-forward.x, -forward.z));
-		float handYaw = glm::degrees(std::atan2(-span.z, span.x));
-		float handError = std::remainder(handYaw - m_yaw, 360.f);
-		// Resolve both errors along the same arc at the +/-180 degree boundary.
-		float headError = handError + std::remainder(headYaw - handYaw, 360.f);
-		bool credible = both && width > MinHandSpan && width < 0.9f
-		                && std::abs(span.y) < 0.3f
-		                && glm::length(horizontal(forward)) > 0.5f
-		                && std::abs(std::remainder(headYaw - handYaw, 360.f)) < 25.f;
-		// Head-only looks or hand-only gestures do not start a correction. Once
-		// started, settle fully instead of leaving the activation dead zone behind.
-		bool agrees = headError * handError > 0.f
-		              && std::abs(headError) > 12.f && std::abs(handError) > 12.f;
-		if(!credible || (!m_recovering && !agrees)
-		   || (headError * handError < 0.f && std::abs(headError) > 3.f)) {
-			m_headingEvidence = 0.f;
-			m_recovering = false;
+	/*!
+	 * Keep the chest between where the head and where the hands point.
+	 *
+	 * The shared turns in update() miss a part of most turns made while fighting: the wrists turn on their own, a hand
+	 * lags behind or is not tracked. What was missed added up, and it was only corrected with both hands held level in
+	 * front of the head: a shoulder stayed in front of the user, and after half a turn the body faced backwards, with
+	 * each arm on the shoulder of the other side, until the menu was opened (user).
+	 */
+	void followHeading(const BodyObservation & pose, bool both, float headTurn, float dt) {
+
+		const float DeadZone = 8.f;        // Degrees the chest may be off from the head...
+		const float HandsDeadZone = 15.f;  // ...and to the same side from the hands, which tell less exactly
+		const float HeadDeadZone = 30.f;   // The same from the head alone, while a hand is not tracked
+		const float HandsTime = 0.4f;      // s until a correction starts...
+		const float HeadTime = 1.f;        // ...and with the head alone, which also just looks around
+		const float NeckLimit = 80.f;      // Degrees the head can turn from the chest...
+		const float LooseNeckLimit = 50.f; // ...and once a hand was not tracked for HeadTime
+		const float PastHead = 10.f;       // Degrees the chest turns past the head to reach the hands
+		const float MaxSpeed = 180.f;      // Degrees per second, faster only to stay with the head
+
+		if(!pose.turnsBody) {
 			return;
 		}
-		m_headingEvidence += dt;
-		if(m_headingEvidence < 0.2f) {
-			return;
+
+		float headError = std::remainder(headHeading(pose) - m_yaw, 360.f);
+		float hands = 0.f;
+		bool handsTell = both && handsHeading(pose, hands);
+		float handsFromHead = handsTell ? std::remainder(hands - headHeading(pose), 360.f) : 0.f;
+		if(std::abs(handsFromHead) > 100.f) {
+			handsTell = false; // Reaching behind the back
+			handsFromHead = 0.f;
 		}
-		m_recovering = true;
-		float correction = handError * (1.f - std::exp(-dt * 8.f));
-		m_yaw += glm::clamp(correction, -180.f * dt, 180.f * dt);
-		// The correction already includes any uncommitted shared turn.
-		m_pendingYaw = 0.f;
-		if(std::abs(handError) < 0.1f) {
-			m_recovering = false;
-			m_headingEvidence = 0.f;
+		// A hand is often lost for a moment, also while looking over the shoulder: that alone does not turn the chest
+		m_handsLost = both ? 0.f : m_handsLost + dt;
+		// Along the same arc as the head, also at the ±180° boundary
+		float handError = headError + handsFromHead;
+
+		/*
+		 * Only looking around or only moving the hands does not turn the chest: it is wrong if it is off from both, to
+		 * the same side.
+		 */
+		bool off = handsTell ? (headError * handError > 0.f && std::abs(headError) > DeadZone
+		                        && std::abs(handError) > HandsDeadZone)
+		                     : !both && std::abs(headError) > HeadDeadZone;
+		// Signed and fading instead of starting again: opposite swings cancel, a brief swing does not reset a real turn
+		const float rate = handsTell ? 1.f / HandsTime : 1.f / HeadTime;
+		if(off) {
+			m_headingEvidence = glm::clamp(m_headingEvidence + std::copysign(rate * dt, headError), -1.f, 1.f);
+		} else {
+			float decay = dt / HandsTime;
+			m_headingEvidence = std::abs(m_headingEvidence) > decay
+			                    ? m_headingEvidence - std::copysign(decay, m_headingEvidence)
+			                    : 0.f;
+		}
+
+		/*
+		 * With the hands in front of the head, the shoulders are about parallel to the head, turned a little to the hands
+		 * (one of them is mostly ahead, which does not turn the chest as much). With the hands further to the side the
+		 * user looks away from them, the chest stays with the hands.
+		 * Only if it gets to the hands first: if it gets to the head first, it stops about there. Bending down to an item
+		 * with the other hand trailing behind, the hands are 85° off, and looking 10° to that side turned the body to them.
+		 */
+		float share = glm::mix(HandsShare, 1.f, glm::smoothstep(30.f, 60.f, std::abs(handsFromHead)));
+		float toHands = handsFromHead * share;
+		float direction = m_recovering ? m_recoveringError : headError;
+		if(direction * toHands > 0.f) {
+			toHands = glm::clamp(toHands, -PastHead, PastHead);
+		}
+		float error = headError + toHands;
+		bool canRecover = handsTell || m_handsLost >= HeadTime;
+		if(!m_recovering && off && canRecover && std::abs(m_headingEvidence) >= 1.f && m_headingEvidence * headError > 0.f) {
+			m_recovering = true;
+			m_recoveringError = error;
+		}
+		float turn = 0.f;
+		if(m_recovering) {
+			// Once started, settle fully instead of leaving the dead zone behind
+			if(!canRecover) {
+				m_recovering = false;
+			} else if(std::abs(error) < 0.1f || error * m_recoveringError < 0.f) {
+				m_recovering = false;
+				m_headingEvidence = 0.f;
+			} else {
+				turn = glm::clamp(error * (1.f - std::exp(-dt * 8.f)), -MaxSpeed * dt, MaxSpeed * dt);
+				m_recoveringError = error;
+			}
+		}
+
+		// The neck does not turn further: the chest comes along at once, it can never face backwards
+		float twist = std::abs(headError - turn) - (m_handsLost < HeadTime ? NeckLimit : LooseNeckLimit);
+		if(twist > 0.f) {
+			float limit = MaxSpeed * dt + std::abs(headTurn);
+			turn = glm::clamp(turn + std::copysign(twist, headError - turn), -limit, limit);
+		}
+
+		if(turn != 0.f) {
+			m_yaw += turn;
+			m_pendingYaw = 0.f; // The correction already includes any uncommitted shared turn
 		}
 	}
 
+	//! The yaw of a horizontal direction (x, z)
+	[[nodiscard]] static float headingOf(glm::vec2 direction) {
+		return glm::degrees(std::atan2(-direction.x, -direction.y));
+	}
 	[[nodiscard]] static glm::vec2 horizontal(glm::vec3 v) { return glm::vec2(v.x, v.z); }
 	//! Looking within 25° of level
 	[[nodiscard]] static bool isLevel(const BodyObservation & pose) {
@@ -271,8 +370,10 @@ private:
 	std::array<float, 2> m_handSpeed = {};
 	float m_pendingYaw = 0.f;
 	float m_turnIdle = 0.f;
-	float m_headingEvidence = 0.f;
+	float m_headingEvidence = 0.f; //!< That the chest faces the wrong way (signed), a correction starts at ±1
 	bool m_recovering = false;
+	float m_recoveringError = 0.f; //!< Degrees left of the correction in the last frame
+	float m_handsLost = 0.f; //!< s since both hands were last tracked
 	float m_uprightNeckHeight = 0.f;
 	bool m_uprightValid = false;
 	bool m_lowered = false; //!< The neck was below the upright height when last looking level

@@ -81,10 +81,197 @@ int main() {
 		});
 		check(std::abs(handsOrbit.yaw()) < 0.001f, "orbiting hands alone cannot recover body heading");
 		auto crossedHands = run(5.f, hz, [](auto & p, float t) {
-			p.orientation = yaw(std::min(t, 2.f) * 45.f);
+			p.orientation = yaw(std::min(t, 2.f) * 35.f);
+			p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
 			std::swap(p.hands[0], p.hands[1]);
 		});
-		check(std::abs(crossedHands.yaw()) < 0.001f, "crossed hands are not a reliable heading");
+		check(std::abs(crossedHands.yaw()) < 0.001f, "crossed hands do not turn the body when looking around");
+		/*
+		 * Regression: turning during a fight, with the sword hand ahead of the other one and swinging, the hands behind
+		 * the head and the left one low or not tracked for a while. The body stayed 50 to 180 degrees off for good:
+		 * a shoulder in front of the user, or each arm on the shoulder of the other side.
+		 */
+		for(float degrees : { 60.f, -60.f, 90.f, -90.f, 180.f, -180.f }) {
+			for(int variant = 0; variant < 3; variant++) {
+				vr::BodyTracking fight;
+				for(int frame = 0; frame <= hz * 6; frame++) {
+					float t = float(frame) / hz;
+					auto turned = [&](float delay) { return degrees * glm::smoothstep(1.f, 1.8f, t - delay); };
+					float swing = std::sin(t * 6.f);
+					glm::quat chest = yaw(turned(0.f));
+					glm::quat hands = yaw(turned(0.2f));
+					vr::BodyObservation p;
+					p.head = chest * glm::vec3(0.f, 1.7f, -0.08f);
+					p.orientation = yaw(turned(-0.1f));
+					glm::vec3 left = (variant == 1) ? glm::vec3(-0.25f, 0.8f, -0.05f) : glm::vec3(-0.18f, 1.1f, -0.18f);
+					p.hands = { hands * left, hands * glm::vec3(0.16f + 0.25f * swing, 1.2f, -0.48f - 0.05f * swing) };
+					p.rotations = { hands, hands * yaw(60.f * swing) };
+					p.tracked = { variant != 2 || t < 1.f || t > 2.f, true };
+					if(frame == 0) {
+						fight.reset(p, glm::vec2(0.f));
+						continue;
+					}
+					fight.update(p, 1.f / hz);
+					float off = std::abs(std::remainder(fight.yaw() - turned(0.f), 360.f));
+					check(off < 90.f, "the body never faces backwards while turning in a fight");
+					check(t < 4.f || off < 20.f, "the body faces the user again after turning in a fight");
+				}
+			}
+		}
+		// Regression: the hands in front of the head, but not at the same height and distance
+		for(float off : { 35.f, -35.f, 70.f, -70.f, 179.f }) {
+			auto p = standing();
+			p.hands = { glm::vec3(-0.2f, 0.8f, -0.1f), glm::vec3(0.15f, 1.3f, -0.45f) };
+			vr::BodyTracking shoulder;
+			shoulder.reset(p, glm::vec2(0.f), off);
+			for(int frame = 0; frame < hz * 3; frame++) { shoulder.update(p, 1.f / hz); }
+			check(std::abs(shoulder.yaw()) < 20.f, "no shoulder stays in front with the hands in front of the head");
+		}
+		auto lostHands = run(6.f, hz, [](auto & p, float t) {
+			p.tracked = { false, false };
+			p.orientation = yaw(std::min(t, 1.f) * 170.f);
+		});
+		check(std::abs(lostHands.yaw() - 170.f) < 2.f, "the body follows the head without controllers");
+		auto glance = run(6.f, hz, [](auto & p, float t) {
+			p.orientation = yaw(70.f * std::sin(t * 2.f));
+			p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+		});
+		check(std::abs(glance.yaw()) < 0.001f, "looking around keeps the body still");
+		auto swings = run(6.f, hz, [](auto & p, float t) {
+			p.hands[1] += glm::vec3(0.35f * std::sin(t * 7.f), 0.2f * std::cos(t * 7.f), -0.2f);
+			p.rotations[1] = yaw(70.f * std::sin(t * 7.f));
+		});
+		check(std::abs(swings.yaw()) < 0.001f, "swinging a weapon keeps the body still");
+		// Regressions: only the head turns, by up to 75 degrees and back, in poses that are not even on both sides
+		struct Stance { glm::vec3 left, right; };
+		const Stance level = { glm::vec3(-0.25f, 1.1f, -0.35f), glm::vec3(0.25f, 1.1f, -0.35f) };
+		const Stance swordAhead = { glm::vec3(-0.18f, 1.1f, -0.18f), glm::vec3(0.16f, 1.2f, -0.48f) };
+		const Stance otherLow = { glm::vec3(-0.25f, 0.8f, -0.05f), glm::vec3(0.16f, 1.2f, -0.48f) };
+		const Stance farAhead = { glm::vec3(-0.22f, 0.9f, -0.1f), glm::vec3(0.12f, 1.3f, -0.6f) };
+		const Stance hanging = { glm::vec3(-0.24f, 0.8f, 0.03f), glm::vec3(0.24f, 0.8f, 0.03f) };
+		const Stance aiming = { glm::vec3(0.02f, 1.4f, -0.65f), glm::vec3(0.12f, 1.45f, -0.08f) };
+		for(const Stance & stance : { level, swordAhead, otherLow, farAhead, hanging, aiming }) {
+			for(float degrees : { -75.f, -45.f, -25.f, 25.f, 45.f, 75.f }) {
+				auto aside = [&](auto & p, float t) {
+					p.hands = { stance.left, stance.right };
+					p.orientation = yaw(degrees * glm::smoothstep(1.f, 1.4f, t) * (1.f - glm::smoothstep(4.f, 4.4f, t)));
+					p.head = glm::vec3(0.f, 1.6f, 0.f) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				};
+				auto looking = [&](float seconds) { return std::abs(run(seconds, hz, aside).yaw()); };
+				check(looking(3.9f) < 1.f, "looking aside does not turn the body, whatever the hands hold");
+				check(looking(7.f) < 1.f, "the body still faces ahead after looking aside");
+				auto handLost = run(3.f, hz, [&](auto & p, float t) {
+					aside(p, t);
+					p.tracked[0] = t < 2.f || t > 2.6f;
+				});
+				check(std::abs(handLost.yaw()) < 1.f, "losing a hand for a moment while looking aside does not turn the body");
+				auto drawing = run(3.9f, hz, [&](auto & p, float t) {
+					aside(p, t);
+					p.hands[1] = glm::mix(p.hands[1], glm::vec3(0.14f, 1.65f, 0.14f), glm::smoothstep(2.f, 2.4f, t));
+				});
+				check(std::abs(drawing.yaw()) < 1.f, "reaching over the shoulder while looking aside does not turn the body");
+			}
+		}
+		/*
+		 * Regression: the hands far to one side of the head, which looks only a little to that side. The body turned to the
+		 * hands, by 84 degrees when bending down to an item with the other hand trailing behind.
+		 */
+		struct Reach { glm::vec3 neck, left, right; };
+		const Reach bending = { glm::vec3(0.f, 1.2f, -0.3f), glm::vec3(-0.25f, 0.7f, 0.f), glm::vec3(0.1f, 0.4f, -0.5f) };
+		const Reach woundUp = { glm::vec3(0.f, 1.5f, 0.08f), glm::vec3(-0.3f, 1.f, -0.1f), glm::vec3(-0.28f, 1.2f, -0.18f) };
+		for(const Reach & reach : { bending, woundUp }) {
+			for(float degrees : { 10.f, 20.f, -10.f, -20.f }) {
+				auto reaching = [&](auto & p, float t) {
+					float there = glm::smoothstep(1.f, 1.4f, t) * (1.f - glm::smoothstep(4.f, 4.4f, t));
+					glm::vec3 left = reach.left, right = reach.right;
+					if(degrees < 0.f) { // The same to the other side
+						std::swap(left, right);
+						left.x = -left.x;
+						right.x = -right.x;
+					}
+					p.hands = { glm::mix(level.left, left, there), glm::mix(level.right, right, there) };
+					p.orientation = yaw(degrees * there);
+					p.head = glm::mix(glm::vec3(0.f, 1.5f, 0.08f), reach.neck, there)
+					         - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				};
+				check(std::abs(run(3.9f, hz, reaching).yaw()) < std::abs(degrees) + 11.f,
+				      "reaching to one side does not turn the body far past the head");
+				check(std::abs(run(7.f, hz, reaching).yaw()) < 2.f, "the body faces ahead again after reaching to one side");
+			}
+		}
+		/*
+		 * Regression: when the hands are between the body and the head, slight hand motion as the body reaches them
+		 * must stop recovery at the hands instead of clamping toHands and continuing all the way to the head.
+		 */
+		for(float sign : { 1.f, -1.f }) {
+			auto handsBetween = run(4.f, hz, [&](auto & p, float t) {
+				float headDeg = sign * 75.f;
+				float handsDeg = sign * (20.f + 3.f * std::sin(t * 3.f));
+				p.orientation = yaw(headDeg);
+				p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				glm::quat hq = yaw(handsDeg);
+				p.rotations = { hq, hq };
+				for(auto & h : p.hands) { h = hq * h; }
+			});
+			check(std::abs(handsBetween.yaw()) < 35.f,
+			      "recovery toward hands between body and head stops at the hands despite hand sway");
+			auto drawMidRecovery = run(3.f, hz, [&](auto & p, float t) {
+				p.orientation = yaw(sign * 70.f);
+				p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				glm::quat hq = yaw(sign * 20.f);
+				p.rotations = { hq, hq };
+				for(auto & h : p.hands) { h = hq * h; }
+				if(t > 0.45f) {
+					p.hands[1] = vr::BodyTracking::neck(standing()) + glm::vec3(0.14f, 0.05f, 0.14f);
+				}
+			});
+			check(std::abs(drawMidRecovery.yaw()) < 25.f,
+			      "reaching over the shoulder during recovery does not pull the body to the head");
+			auto dropoutMidRecovery = run(3.f, hz, [&](auto & p, float t) {
+				p.orientation = yaw(sign * 70.f);
+				p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+				glm::quat hq = yaw(sign * 20.f);
+				p.rotations = { hq, hq };
+				for(auto & h : p.hands) { h = hq * h; }
+				p.tracked[0] = t < 0.45f || t > 0.65f;
+			});
+			check(std::abs(dropoutMidRecovery.yaw()) < 25.f,
+			      "brief hand loss during recovery does not pull the body to the head");
+		}
+		auto keyboard = run(5.f, hz, [](auto & p, float t) {
+			p.tracked = { false, false };
+			p.turnsBody = false;
+			p.orientation = yaw(std::min(t, 1.f) * 120.f);
+		});
+		check(keyboard.yaw() == 0.f, "the head does not turn the player with the keyboard and the mouse");
+		auto keyboardTracked = run(3.f, hz, [](auto & p, float t) {
+			auto q = yaw(std::min(t, 1.f) * 60.f);
+			p.turnsBody = false;
+			p.orientation = q;
+			p.rotations = { q, q };
+			for(auto & h : p.hands) { h = q * h; }
+		});
+		check(keyboardTracked.yaw() == 0.f, "turnsBody=false prevents shared turns even when hands are tracked");
+		auto alternatingSwings = run(5.f, hz, [](auto & p, float t) {
+			float s = std::sin(t * 2.f * 3.14159265f / 0.6f);
+			p.orientation = yaw(18.f * s);
+			p.head = vr::BodyTracking::neck(standing()) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+			glm::quat hq = yaw(28.f * s);
+			for(auto & h : p.hands) { h = hq * h; }
+		});
+		check(std::abs(alternatingSwings.yaw()) < 0.001f,
+		      "alternating left and right swings shorter than HandsTime cancel out");
+		// The weapon swings from side to side, 0.4 s each, while the head follows the opponent
+		for(const Stance & stance : { level, swordAhead, otherLow, farAhead }) {
+			auto duel = run(12.f, hz, [&](auto & p, float t) {
+				float swing = std::sin(t * 8.f);
+				p.hands = { stance.left, stance.right + glm::vec3(0.35f * swing, 0.f, -0.05f * swing) };
+				p.rotations[1] = yaw(60.f * swing);
+				p.orientation = yaw(20.f * std::sin(t * 1.7f));
+				p.head = glm::vec3(0.f, 1.6f, 0.f) - p.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+			});
+			check(std::abs(duel.yaw()) < 1.f, "swinging a weapon does not twist the body");
+		}
 		auto tinyTurn = run(5.f, hz, [](auto & p, float t) {
 			auto q = yaw(std::min(t, 2.f) * 2.f);
 			p.orientation = q;
@@ -153,12 +340,13 @@ int main() {
 			p.rotations = { yaw(t * 25.f), yaw(t * 25.f) };
 		});
 		check(glm::length(hands.root()) < 0.001f && std::abs(hands.yaw()) < 0.001f, "hands alone");
-		auto lean = run(8.f, hz, [](auto & p, float t) {
+		// Held for less than the 2 s after which standing still and upright counts as the stance
+		auto lean = run(2.9f, hz, [](auto & p, float t) {
 			float progress = std::min(t, 1.f);
 			p.head.x += progress * 0.3f;
 			p.head.y -= progress * 0.08f;
 		});
-		check(glm::length(lean.root()) < 0.001f, "held head-only lean must never settle into a step");
+		check(glm::length(lean.root()) < 0.001f, "held head-only lean must not settle into a step");
 		auto upright = run(3.f, hz, [](auto & p, float t) { p.head.x += std::min(t, 1.f) * 0.3f; });
 		check(glm::distance(upright.root(), glm::vec2(0.3f, 0.f)) < 0.003f,
 		      "upright stationary head and hands recover the user's center");

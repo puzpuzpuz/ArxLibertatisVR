@@ -580,6 +580,7 @@ Vec3f takeVRRoomScaleMovement() {
 		pose.hands[hand] = g_referenceYawInverse * (state.grip.position - reference);
 		pose.rotations[hand] = g_referenceYawInverse * state.grip.orientation;
 	}
+	pose.turnsBody = isVRMotionControlled();
 	float dt = g_lastBodyTrackingTime ? float(time - g_lastBodyTrackingTime) * 1e-9f : 0.f;
 	bool reset = g_bodyTrackingNeedsReset || dt <= 0.f || dt > 0.25f;
 	g_lastBodyTrackingTime = time;
@@ -594,7 +595,7 @@ Vec3f takeVRRoomScaleMovement() {
 		 * the body kept facing the old way, 30° off, until the hands happened to be in the pose that corrects it (user).
 		 * Turn it to where the user faces now. Short hitches keep the heading.
 		 */
-		if(g_bodyHeadingLost || dt > 1.f) {
+		if(pose.turnsBody && (g_bodyHeadingLost || dt > 1.f)) {
 			float userYaw = vr::BodyTracking::heading(pose);
 			player.angle.setYaw(MAKEANGLE(player.angle.getYaw() + vr::wrapDegrees(userYaw - bodyYaw)));
 			player.desiredangle.setYaw(player.angle.getYaw());
