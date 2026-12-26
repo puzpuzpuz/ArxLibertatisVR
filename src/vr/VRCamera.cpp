@@ -134,6 +134,20 @@ glm::mat3x3 getMouseViewRotation() {
 	return glm::mat3x3(right, glm::cross(forward, right), forward);
 }
 
+/*!
+ * Turn the play space by the turns that the game applied to the player (thumbstick, mouse, scripts) since the last call
+ *
+ * Each turn must count only once: prepareVRCamera did not remember the turns it applied, and the next frame applied
+ * them again. When a script turned the player in the player's view (skipping the intro while the goblin drags the
+ * player), the view turned twice as far as the body: the body faced backwards, with each arm on the other side.
+ * BodyTracking cannot correct that, its heading is relative to the play space.
+ */
+void turnPlaySpaceWithPlayer() {
+	float bodyYaw = player.angle.getYaw();
+	g_playSpaceYaw = MAKEANGLE(g_playSpaceYaw + vr::wrapDegrees(bodyYaw - g_lastBodyYaw));
+	g_lastBodyYaw = bodyYaw;
+}
+
 } // anonymous namespace
 
 void syncVRTrackingToPlayer() {
@@ -146,9 +160,7 @@ void syncVRTrackingToPlayer() {
 	if(!g_trackingToWorld.valid || !g_playSpaceValid) {
 		return;
 	}
-	float bodyYaw = player.angle.getYaw();
-	g_playSpaceYaw = MAKEANGLE(g_playSpaceYaw + vr::wrapDegrees(bodyYaw - g_lastBodyYaw));
-	g_lastBodyYaw = bodyYaw;
+	turnPlaySpaceWithPlayer();
 	g_trackingToWorld.body = glm::transpose(glm::mat3x3(toRotationMatrix(Anglef(0.f, g_playSpaceYaw, 0.f))));
 	const Vec3f position = getVRViewPosition();
 	g_trackingToWorld.origin = clampViewOrigin(position + g_trackingToWorld.originFromPlayer, position);
@@ -353,14 +365,11 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 	Vec3f origin;
 	Vec3f originFromPlayer(0.f);
 	if(isPlayer) {
-		float bodyYaw = player.angle.getYaw();
 		if(!g_playSpaceValid) {
-			g_playSpaceYaw = bodyYaw;
-			g_lastBodyYaw = bodyYaw;
+			g_playSpaceYaw = g_lastBodyYaw = player.angle.getYaw();
 			g_playSpaceValid = true;
 		}
-		// Turns applied to the body by the game (thumbstick, mouse, scripts) also turn the play space
-		g_playSpaceYaw = MAKEANGLE(g_playSpaceYaw + vr::wrapDegrees(bodyYaw - g_lastBodyYaw));
+		turnPlaySpaceWithPlayer();
 		heading = g_playSpaceYaw;
 		/*
 		 * Scale the player model (from its feet) so that its eyes are at the user's real eye height: the arms and
