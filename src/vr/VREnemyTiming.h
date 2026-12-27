@@ -43,10 +43,15 @@ inline float getFrameChance(float chance, float dt) {
  *
  * In the game the next strike comes after the animations of the last one. Swings can follow each other several times as
  * fast, enemies would do nothing but dodge: they notice a strike as often as in the game, and not the ones in between.
+ *
+ * Swings can also go on without an end: waving the weapon around without hitting anything is a single one, and so are
+ * punches with both hands in turn. Enemies dodge the start of it, and again each time a strike of the game would be over.
  */
 class NoticedStrike {
 	
 public:
+	
+	static constexpr float MaxTime = 0.5f; //!< s a strike is noticed at most, normal swings are shorter
 	
 	/*!
 	 * Call it once per frame
@@ -55,13 +60,16 @@ public:
 	 * \param interval How long a strike takes in the game (s)
 	 */
 	void update(float dt, bool striking, float interval) {
-		m_time += std::max(dt, 0.f);
-		if(striking && !m_striking && m_time >= interval) {
+		dt = std::max(dt, 0.f);
+		m_time += dt;
+		m_strikeTime = (striking && m_striking) ? m_strikeTime + dt : 0.f;
+		const bool next = !m_striking || m_strikeTime >= interval;
+		if(striking && next && m_time >= interval) {
 			m_noticed = true;
 			m_time = 0.f;
 		}
 		m_striking = striking;
-		m_noticed = m_noticed && striking;
+		m_noticed = m_noticed && striking && m_time < MaxTime;
 	}
 	
 	//! \return true during a strike that enemies notice
@@ -71,6 +79,7 @@ private:
 	
 	bool m_striking = false;
 	bool m_noticed = false;
+	float m_strikeTime = 0.f; // s the player strikes without a break
 	float m_time = 1000.f; // s since the last noticed strike started, the first one is always noticed
 	
 };

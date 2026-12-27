@@ -3,12 +3,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include "vr/VREnemyTiming.h"
+#include "vr/VRSwing.h"
 
 namespace {
+
+const float Pi = 3.14159265f;
 
 void check(bool condition, const char * name) {
 	if(!condition) {
@@ -44,6 +48,67 @@ int countNoticed(float strike, float pause, float interval, int hz) {
 	return count;
 }
 
+//! What enemies notice of a movement that goes on for 30 s
+struct Noticed {
+	int count = 0;
+	float longest = 0.f; // s without a break
+	
+	void add(bool noticed, float dt) {
+		count += (noticed && m_current == 0.f);
+		m_current = noticed ? m_current + dt : 0.f;
+		longest = std::max(longest, m_current);
+	}
+	
+private:
+	
+	float m_current = 0.f;
+	
+};
+
+//! Waving the weapon around in a figure eight without hitting anything, like in updateWeaponSwing in VRCombat
+Noticed wave(float duration, int hz) {
+	const float dt = 1.f / float(hz);
+	vr::Swing swing;
+	vr::StrikeWindow window;
+	vr::NoticedStrike noticed;
+	Noticed result;
+	for(int frame = 0; frame < 30 * hz; frame++) {
+		float angle = Pi * float(frame) * dt / duration;
+		glm::vec3 tip(-0.8f * std::cos(angle), 0.2f * std::sin(2.f * angle), 0.f);
+		float distance = swing.tracked ? glm::distance(tip, swing.previous) : 0.f;
+		if(vr::updateSwing(swing, tip, dt)) {
+			swing.armed = false;
+			window.clear();
+		}
+		window.add(dt, distance, swing.speed);
+		swing.armed = swing.active && (swing.armed || window.isBackswing());
+		noticed.update(dt, swing.armed, vr::StrikeRecovery::WeaponStrikeTime);
+		result.add(noticed.isNoticed(), dt);
+	}
+	return result;
+}
+
+//! Punches in the air with both hands in turn, one every period (s), like in updateFistSwings in VRCombat
+Noticed box(float period, int hz) {
+	const float dt = 1.f / float(hz);
+	const float jab = 0.35f; // s out and back
+	vr::Swing hands[2];
+	vr::NoticedStrike noticed;
+	Noticed result;
+	for(int frame = 0; frame < 30 * hz; frame++) {
+		bool striking = false;
+		for(int hand = 0; hand < 2; hand++) {
+			float time = std::fmod(float(frame) * dt + float(hand) * period, 2.f * period);
+			float reach = (time < jab) ? 0.3f * (1.f - std::cos(2.f * Pi * time / jab)) : 0.f;
+			vr::updateSwing(hands[hand], glm::vec3(0.f, 0.f, -reach), dt);
+			striking = striking || (hands[hand].active && hands[hand].peakSpeed >= vr::PunchFullSpeed);
+		}
+		noticed.update(dt, striking, vr::StrikeRecovery::PunchTime);
+		result.add(noticed.isNoticed(), dt);
+	}
+	return result;
+}
+
 } // namespace
 
 int main() {
@@ -67,6 +132,19 @@ int main() {
 		int fast = countNoticed(0.2f, 0.2f, 1.6f, hz);
 		check(fast >= 14 && fast <= 19, "enemies must notice fast strikes as often as those of the game");
 		
+		// Also if they go on without a break: otherwise enemies would dodge all the time, or only once
+		const float MaxTime = vr::NoticedStrike::MaxTime + 1.5f / float(hz); // In whole frames
+		for(float duration : { 0.25f, 0.4f, 0.6f }) {
+			Noticed waving = wave(duration, hz);
+			check(waving.count >= 17 && waving.count <= 19, "waving the weapon must be noticed as often as strikes");
+			check(waving.longest < MaxTime, "waving the weapon must not be noticed all the time");
+		}
+		for(float period : { 0.2f, 0.3f, 0.4f, 0.5f }) {
+			Noticed boxing = box(period, hz);
+			check(boxing.count >= 18 && boxing.count <= 28, "punches in turn must be noticed as often as those of the game");
+			check(boxing.longest < MaxTime, "punches in turn must not be noticed all the time");
+		}
+		
 	}
 	
 	// Only from its start until its end
@@ -85,6 +163,12 @@ int main() {
 	noticed.update(0.01f, false, 1.6f);
 	noticed.update(0.01f, true, 1.6f);
 	check(noticed.isNoticed(), "the next strike must be noticed after a while");
+	noticed.update(vr::NoticedStrike::MaxTime, true, 1.6f);
+	check(!noticed.isNoticed(), "a strike must not be noticed until its end if it goes on");
+	noticed.update(1.f, true, 1.6f);
+	check(!noticed.isNoticed(), "a strike that goes on must not be noticed again too soon");
+	noticed.update(0.2f, true, 1.6f);
+	check(noticed.isNoticed(), "a strike that goes on must be noticed again like the next one");
 	
 	std::cout << "ok\n";
 	return 0;

@@ -966,7 +966,13 @@ static Entity * findFirstStruckNpc(Entity & source, const Entity & weapon, const
 		}
 		
 		for(Entity * target : content) {
-			if(!(target->ioflags & IO_NPC) || target == first) {
+			// Only once: where the blade touches it is the same for all hit spheres
+			EXCEPTIONS_LIST[EXCEPTIONS_LIST_Pos] = target->index();
+			EXCEPTIONS_LIST_Pos++;
+			if(EXCEPTIONS_LIST_Pos >= MAX_IN_SPHERE) {
+				EXCEPTIONS_LIST_Pos--;
+			}
+			if(!(target->ioflags & IO_NPC)) {
 				continue;
 			}
 			BladeContact contact;
