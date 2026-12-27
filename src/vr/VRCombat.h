@@ -37,6 +37,9 @@ struct TransformInfo;
  * scaled by the speed. One swing damages one enemy, the first one it touches, and every object it touches until
  * then once. How heavy the hit can be depends on the hits before (see VRSwing.h).
  *
+ * Defense: moving the weapon into the way of a blow, or raising the shield, at the right moment stops the blow and
+ * staggers the enemy (see VRParry.h).
+ *
  * Archery: the hand without the bow takes an arrow near the bow, holding its trigger draws the string by pulling the
  * hand back, releasing it shoots along the line from that hand through the bow.
  */
@@ -46,7 +49,8 @@ struct TransformInfo;
 
 /*!
  * \return true if VR handles the combat with the modern rules ([vr] modern_melee): enemy weapons hit where their blade
- *         is, enemies turn slowly during a blow, and hits that the armor turns aside feel like that
+ *         is, enemies turn slowly during a blow, hits that the armor turns aside feel like that, and blows can be
+ *         parried
  */
 [[nodiscard]] bool isVRModernMelee();
 
@@ -91,6 +95,44 @@ void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices);
 //! \return the shield of the player if it is held up towards the attacker (see blockVRShieldHit), otherwise nullptr
 [[nodiscard]] Entity * getVRRaisedShield(const Entity & attacker);
 
+/*!
+ * The weapon of an enemy during a blow: does it meet the weapon of the player? Call it in every frame of the blow,
+ * before the blow can hit. Only with the modern rules.
+ *
+ * If the weapon was just moved into the way (see vr::ParryTiming) the blow is parried, and the next hit of the player
+ * is a riposte. Held in the way it only softens the blow, see guardVRHit. Neither after the blade went past the
+ * player (see vr::isBladeComing), so that striking back after avoiding a blow hits the enemy.
+ *
+ * A parry wears the weapon of the player, which can break and be gone after this.
+ *
+ * \return true if the blow is parried: stop it, see repelNpc
+ */
+[[nodiscard]] bool parryVRBlow(const Entity & enemy, const Entity & weapon);
+
+/*!
+ * A blow at the player lands: the weapon takes a part of it if it was held in its way (see parryVRBlow), and is worn by
+ * that
+ *
+ * \param damage The damage of the hit, lowered by the part that the weapon takes
+ */
+void guardVRHit(const Entity & attacker, float & damage);
+
+/*!
+ * A blow at the player lands, with a weapon or without: did the arm raise the shield towards the attacker just in time
+ * (see vr::ShieldMotion)? Then it stops all of it, and the next hit of the player is a riposte. Only with the modern
+ * rules. This wears the shield, which can break and be gone after it.
+ *
+ * \param position Where it hits, can be nullptr
+ * \return true if the blow is stopped, see repelNpc
+ */
+[[nodiscard]] bool stopVRBlowWithShield(const Entity & attacker, const Vec3f * position);
+
+//! \return true for a moment after a parry or a timed shield block: the next hit is a certain critical one
+[[nodiscard]] bool isVRRiposteReady();
+
+//! The player hits an enemy \return true if this is the riposte, only once after each parry
+[[nodiscard]] bool takeVRRiposte();
+
 //! \return how much strength the player has for the next hit, from 0 to 1 (see vr::StrikeRecovery)
 [[nodiscard]] float getVRStrength();
 
@@ -101,18 +143,20 @@ void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices);
  * Physical shield block ([vr] shield_block): a melee hit of an attacker that lands on the player is partly blocked if
  * the shield is held up towards the attacker, see VRCombat
  *
- * \param damage The damage of the hit, lowered by the blocked share
+ * \param damage   The damage of the hit, lowered by the blocked share
+ * \param position Where it hits, can be nullptr
  * \return true if the shield blocked (it made the sound of the hit)
  */
-bool blockVRShieldHit(const Entity & attacker, float & damage);
+bool blockVRShieldHit(const Entity & attacker, float & damage, const Vec3f * position);
 
 /*!
  * Sound and pulse of the raised shield turning aside a blow that dealt no damage (missed on armor class): the blade
  * hit the shield, so it should sound and feel like a block rather than armor
  *
+ * \param position Where it hits, can be nullptr
  * \return true if the shield is raised towards the attacker
  */
-bool deflectVRShieldHit(const Entity & attacker);
+bool deflectVRShieldHit(const Entity & attacker, const Vec3f * position);
 
 //! Where the light of the torch held in a hand is (its flame), false if there is none (VR: the torch is held, see
 //! updateVRCombat; the game lights the player position)
@@ -159,8 +203,9 @@ void logVRHit(const Entity & target, float ratio, float damage);
  * Write a blow of an enemy at the player to the log, to tune how well blows can be avoided. Only with the modern rules.
  *
  * \param result What it did, e.g. "hit the body"
+ * \param moved  How long ago the weapon or the shield was moved into its way (s), negative for none
  */
-void logVREnemyBlow(const Entity & enemy, std::string_view result);
+void logVREnemyBlow(const Entity & enemy, std::string_view result, float moved = -1.f);
 
 //! Forget the held torch and the archery state when the level is cleared (loading a save, changing level)
 void resetVRCombatLevelState();

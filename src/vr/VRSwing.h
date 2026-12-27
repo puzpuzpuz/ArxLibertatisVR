@@ -34,6 +34,9 @@ const float SwingTurnRatio = 0.3f;   // of the peak speed: the turning point of 
 const float SwingTurnTime = 0.05f;   // s below the turning speed
 const float SwingBackCosine = -0.5f; // of the angle to the last hit from which the tip goes back (120 degrees)
 const float SwingSmoothTime = 0.016f; // s the measured speed is smoothed over
+constexpr float MovementEndSpeed = 0.5f; // m/s below which any movement of a weapon is over, not only a swing
+const float NextMovementSlower = 0.8f; // of the peak speed: slower than that after a parry...
+const float NextMovementFaster = 1.1f; // ...and then this much faster again, it is the next movement
 const float PunchFullSpeed = 3.5f;   // m/s for the full damage of a punch
 
 /*!
@@ -71,6 +74,9 @@ struct Swing {
 	bool hit = false;
 	bool hard = false; // Fast enough for wear and sounds on walls and objects
 	bool armed = false; // Weapons: the backswing was big enough to strike (see StrikeWindow)
+	bool parried = false; // Weapons: it parried a blow, see parry()
+	float lowSpeed = 0.f; // Weapons: the slowest since it parried and since the peak
+	float movePeak = 0.f; // Weapons: the fastest of a movement below SwingStartSpeed (before active)
 	float slowTime = 0.f;
 	float peakSpeed = 0.f; // Of the current swing
 	float distance = 0.f;  // Travelled in the current swing
@@ -87,6 +93,46 @@ struct Swing {
 	void strike(const glm::vec3 & motion) {
 		hit = true;
 		touch(motion);
+	}
+	
+	//! A new swing starts, after the point moved this far in this frame (m)
+	void start(float step) {
+		active = true;
+		hit = false;
+		hard = false;
+		armed = false;
+		parried = false;
+		movePeak = 0.f;
+		slowTime = 0.f;
+		peakSpeed = speed;
+		distance = step;
+		hitMotion = glm::vec3(0.f);
+	}
+	
+	/*!
+	 * The weapon parried a blow while the tip moved like this: this movement hits no enemy anymore
+	 *
+	 * Also if it is not a swing yet: a slash parries as soon as it starts, and once it got faster it was a new swing that
+	 * could still hit. But only until the weapon rests: often it is already held in the way when the blades meet, and the
+	 * strike back right after that must hit. The same for a strike back that follows without a rest: in the corner between
+	 * the two movements the tip gets slower and then faster again. In one long sweep it does not, that goes on to be spent.
+	 *
+	 * \return true if a swing starts with it
+	 */
+	bool parry(const glm::vec3 & motion) {
+		const bool starts = !active;
+		if(starts) {
+			if(speed < MovementEndSpeed) {
+				return false; // It is over
+			}
+			const float peak = std::max(speed, movePeak);
+			start(glm::length(motion));
+			peakSpeed = peak;
+		}
+		strike(motion);
+		parried = true;
+		lowSpeed = speed;
+		return starts;
 	}
 	
 };
@@ -117,15 +163,10 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 	
 	if(!swing.active) {
 		if(swing.speed > SwingStartSpeed) {
-			swing.active = true;
-			swing.hit = false;
-			swing.hard = false;
-			swing.slowTime = 0.f;
-			swing.peakSpeed = swing.speed;
-			swing.distance = step;
-			swing.hitMotion = glm::vec3(0.f);
+			swing.start(step);
 			return true;
 		}
+		swing.movePeak = (swing.speed < MovementEndSpeed) ? 0.f : std::max(swing.movePeak, swing.speed);
 		return false;
 	}
 	
@@ -140,6 +181,16 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 	if(turned && glm::dot(motion, swing.hitPosition - from) >= 0.f) {
 		swing.active = false;
 		return false;
+	}
+	
+	if(swing.parried) {
+		const bool next = swing.lowSpeed < swing.peakSpeed * NextMovementSlower
+		                  && swing.speed > swing.lowSpeed * NextMovementFaster;
+		if(next || swing.speed < MovementEndSpeed) {
+			swing.active = false; // The riposte can follow at once
+			return false;
+		}
+		swing.lowSpeed = (swing.speed >= swing.peakSpeed) ? swing.speed : std::min(swing.lowSpeed, swing.speed);
 	}
 	
 	swing.peakSpeed = std::max(swing.peakSpeed, swing.speed);

@@ -190,9 +190,9 @@ other objects are damaged once per swing. Enemies try to dodge your strikes, and
 like in the original game. Hits that the armor of an enemy turns aside only tick in the hand and sound of metal or
 cloth. The weapons of enemies hit where their blade is, and enemies hardly turn during a blow: step or lean out of its
 way, best to your right, away from the hand with the weapon. VR settings → Melee combat → Classic brings back the rules
-of the original game for enemy blows and for hits that are turned aside. A shield is on the arm opposite the main hand.
-Held up towards an attacker it blocks part of a hit (the Defense skill helps; VR settings → Physical shield block), but
-not of a blow that goes past it, like one at your head over a shield in front of the chest.
+of the original game for enemy blows and for hits that are turned aside, without parries. A shield is on the arm
+opposite the main hand. Held up towards an attacker it blocks part of a hit (the Defense skill helps; VR settings →
+Physical shield block), but not of a blow that goes past it, like one at your head over a shield in front of the chest.
 How you hold the weapon and put it away depends on VR settings → Weapon auto-hold:
 
 - **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts
@@ -201,6 +201,18 @@ How you hold the weapon and put it away depends on VR settings → Weapon auto-h
 - **On (default on PC):** the weapon stays in your hand without the grip. To put it away, reach over the shoulder, keep
   the hand still until the short vibration and press the grip again (letting go of it there works too, if you keep it
   pressed while you hold the weapon), or hold the weapon over the shoulder for a moment with the blade pointing back.
+
+**Parrying.** Move your weapon into the way of an enemy's weapon at the moment the blow comes: the blades meet with a
+ringing clash and a burst of sparks, the blow does no damage and the enemy reels back. Raising your shield at the last
+moment, after it was down for half a second, does the same, also against claws, fists and bites. Your arm has to move
+the weapon or raise the shield: turning towards an enemy or stepping with it already up only blocks a part. Then your
+strength is back at once, and the gauge flashes blue for a second: a hit in this time (a riposte) always gets through
+the armor and is a critical one. You can strike straight out of the parry, but one long sweep does not both parry and
+hit. A weapon that is only held in the way takes a smaller part of the damage than a shield, with a dull thud. Waving it
+around does not parry: wait more than half a second between two tries. A blade that already went past you is no longer
+in the way, so you can strike back right after you avoided a blow. Trolls, golems and other large creatures lose the
+blow, but do not reel back. A blow that you stop can wear the weapon or the shield a little, one that hits you can wear
+everything you have equipped.
 
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
 trigger to take the string, pull back and let go.

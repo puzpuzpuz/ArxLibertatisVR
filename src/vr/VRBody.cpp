@@ -2930,6 +2930,35 @@ void adjustVRLinkedTransform(const Entity & entity, const EERIE_LINKED & link, T
 	transform.scale = -transform.scale;
 }
 
+bool getVRShieldCenter(Vec3f & center) {
+	
+	const Entity * io = entities.player();
+	const Entity * shield = entities.get(player.equiped[EQUIP_SLOT_SHIELD]);
+	if(!isVRMotionControlled() || !isVRPlayerView() || !io || !io->obj || !io->obj->m_skeleton
+	   || !shield) {
+		return false;
+	}
+	
+	for(const EERIE_LINKED & link : io->obj->linked) {
+		if(link.io != shield || !link.lgroup || !link.obj || link.obj->vertexlist.empty()) {
+			continue;
+		}
+		// Like it is drawn, see EERIEDrawAnimQuatRender
+		TransformInfo transform(io->obj->vertexWorldPositions[link.lidx].v,
+		                        io->obj->m_skeleton->bones[link.lgroup].anim.quat, shield->scale);
+		adjustVRLinkedTransform(*io, link, transform);
+		transform.pos = transform(link.obj->vertexlist[link.obj->origin].v - link.obj->vertexlist[link.lidx2].v);
+		Vec3f middle(0.f);
+		for(const EERIE_VERTEX & vertex : link.obj->vertexlist) {
+			middle += vertex.v;
+		}
+		center = transform(middle / float(link.obj->vertexlist.size()));
+		return true;
+	}
+	
+	return false;
+}
+
 bool getVRSheathTransform(const Entity & entity, const EERIE_LINKED & link, TransformInfo & transform) {
 	
 	if(!entity.obj || !entity.obj->m_skeleton || !link.obj || !link.lgroup) {

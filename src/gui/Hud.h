@@ -48,6 +48,7 @@ class HitStrengthGauge : public HudItem {
 	float m_flashIntensity;
 	bool m_visible;
 	bool m_showsRecovery; //!< VR: the strength that comes back after a hit, instead of the charge of a strike
+	bool m_showsRiposte;  //!< VR: the next hit is a riposte
 	float m_strength;
 	PlatformDuration m_fullTime; //!< How long the strength has been full
 	

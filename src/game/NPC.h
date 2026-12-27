@@ -223,6 +223,7 @@ struct IO_NPCDATA {
 	math::Quantizer m_magicalDamageQuantizer;
 	
 	GameInstant m_staggerTime; //!< When it was staggered last, see \ref isNpcStaggered (not saved)
+	bool m_blowStopped; //!< Its blow was stopped, but the movement goes on, see \ref repelNpc (not saved)
 	
 };
 
@@ -246,6 +247,21 @@ bool IsDeadNPC(const Entity & io);
  *         stagger it again so soon. While staggered it neither moves nor attacks.
  */
 [[nodiscard]] bool isNpcStaggered(const Entity & npc);
+
+/*!
+ * Stagger an NPC, unless it was staggered a moment ago (see isNpcStaggered): it plays its hit animation, during which
+ * it stands still (see ARX_NPC_Manage_Anims), as when a script plays it ("forceanim hit")
+ */
+void staggerNpc(Entity & npc);
+
+/*!
+ * Stop the blow of an NPC (VR: it was parried): it does nothing anymore, and the NPC goes back to its guard and is
+ * staggered
+ *
+ * Also if it was staggered a moment ago: it has to strike again first, so this cannot keep it from fighting. Large
+ * creatures, and those without a hit animation, only lose the blow: they go on with the movement, without any effect.
+ */
+void repelNpc(Entity & npc);
 
 void FaceTarget2(Entity * io);
 void ARX_NPC_Behaviour_Stack(Entity * io);

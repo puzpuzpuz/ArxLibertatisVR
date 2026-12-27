@@ -73,6 +73,9 @@ bool getVREyeCenter(Vec3f & position);
 //! Current eye center and head orientation (Arx basis: x right, y down, z forward, to world).
 bool getVRHeadPose(Vec3f & position, glm::mat3x3 & rotation);
 
+//! The same in the tracking space, like the poses of the hands in \ref VRInput: where the user holds the head
+bool getVRTrackedHeadPose(Vec3f & position, glm::quat & orientation);
+
 //! \return the scale of the player model, so that its eyes are at the user's real eye height
 float getVRBodyScale();
 

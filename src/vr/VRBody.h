@@ -109,6 +109,16 @@ bool getVRBeltTransform(VRHand side, const EERIE_3DOBJ & item, float scale, Tran
 //! Bow in the mirrored left hand, arrow to shoot above the fist pointing at the bow: \ref g_playerLinkedTransformHook
 void adjustVRLinkedTransform(const Entity & entity, const EERIE_LINKED & link, TransformInfo & transform);
 
+/*!
+ * The middle of the player's shield in the world, where it is drawn in this frame
+ *
+ * Its vertices are only updated when it is drawn: before that they are where it was in the last frame, unlike the arm of
+ * the player model (see getVRForearm). Running or turning that is as far off as the shield is from the arm.
+ *
+ * \return false if the player model holds no shield
+ */
+bool getVRShieldCenter(Vec3f & center);
+
 //! Where the arrow to shoot lies relative to the drawing hand (in the world): just above it
 Vec3f getVRArrowRaise();
 

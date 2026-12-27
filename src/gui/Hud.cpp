@@ -90,6 +90,7 @@ HitStrengthGauge::HitStrengthGauge()
 	, m_flashIntensity(0.f)
 	, m_visible(false)
 	, m_showsRecovery(false)
+	, m_showsRiposte(false)
 	, m_strength(1.f)
 	, m_fullTime(1s)
 { }
@@ -137,13 +138,24 @@ static bool getRecoveringStrength([[maybe_unused]] float & strength) {
 	return false;
 }
 
+//! VR: is the next hit of the player a riposte, for a moment after a parry
+static bool canRiposte() {
+	#if ARX_HAVE_OPENXR
+	return isVRRiposteReady();
+	#else
+	return false;
+	#endif
+}
+
 void HitStrengthGauge::update() {
 	
 	m_showsRecovery = getRecoveringStrength(m_strength);
+	m_showsRiposte = m_showsRecovery && canRiposte();
 	if(m_showsRecovery) {
 		// Only while strength is missing, and for a moment when it is all back. The open inventory and the book cover its place.
 		const PlatformDuration ShowFull = 400ms;
-		m_fullTime = (m_strength < 1.f) ? 0 : std::min(m_fullTime + g_platformTime.lastFrameDuration(), ShowFull);
+		const bool full = (m_strength >= 1.f && !m_showsRiposte);
+		m_fullTime = full ? std::min(m_fullTime + g_platformTime.lastFrameDuration(), ShowFull) : 0;
 		m_visible = m_fullTime < ShowFull
 		            && !(player.Interface & (INTER_INVENTORY | INTER_INVENTORYALL | INTER_PLAYERBOOK))
 		            && !cinematicBorder.isActive();
@@ -188,7 +200,14 @@ void HitStrengthGauge::draw() {
 	
 	EERIEDrawBitmap(m_rect, 0.0001f, m_emptyTex, Color::white);
 	
-	if(m_flashActive && player.m_skillFull.etheralLink >= 40) {
+	if(m_showsRiposte) {
+		
+		// Blue: the flash below has the color of the life of the enemy, from green to red
+		const float brightness = 0.75f + 0.25f * timeWaveSin(g_platformTime.frameStart(), 400ms);
+		UseRenderState state(render2D().blendAdditive());
+		EERIEDrawBitmap(m_hitRect, 0.0001f, m_hitTex, Color::rgb(0.45f * brightness, 0.75f * brightness, brightness));
+		
+	} else if(m_flashActive && player.m_skillFull.etheralLink >= 40) {
 		
 		float j = 1.0f - m_flashIntensity;
 		Color col = (j < 0.5f) ? Color::rgb(j * 2.f, 1.f, 0.f) : Color::rgb(1.f, m_flashIntensity, 0.f);

@@ -1511,6 +1511,7 @@ IO_NPCDATA::IO_NPCDATA()
 	, cuts(0)
 	, m_magicalDamageTime(0)
 	, m_staggerTime(0)
+	, m_blowStopped(false)
 { }
 
 IO_NPCDATA::~IO_NPCDATA() {
