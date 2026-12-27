@@ -191,7 +191,8 @@ like in the original game. Hits that the armor of an enemy turns aside only tick
 cloth. The weapons of enemies hit where their blade is, and enemies hardly turn during a blow: step or lean out of its
 way, best to your right, away from the hand with the weapon. VR settings → Melee combat → Classic brings back the rules
 of the original game for enemy blows and for hits that are turned aside. A shield is on the arm opposite the main hand.
-Held up towards an attacker it blocks part of the hit (the Defense skill helps; VR settings → Physical shield block).
+Held up towards an attacker it blocks part of a hit (the Defense skill helps; VR settings → Physical shield block), but
+not of a blow that goes past it, like one at your head over a shield in front of the chest.
 How you hold the weapon and put it away depends on VR settings → Weapon auto-hold:
 
 - **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts

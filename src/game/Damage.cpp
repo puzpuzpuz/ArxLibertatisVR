@@ -1218,6 +1218,8 @@ static bool SphereInIO(Entity * io, const Sphere & sphere) {
 bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source, float npcRatio) {
 	
 	bool ret = false;
+	bool glanced = false; // VR: the armor of an NPC turned it aside, see g_vrStrikeGlanced
+	bool landed = false;
 	for(Entity & entity : entities.inScene(IO_NPC | IO_FIX)) {
 		
 		if(!(entity.gameFlags & GFLAG_ISINTREATZONE) || entity == source) {
@@ -1237,16 +1239,22 @@ bool tryToDoDamage(const Vec3f & pos, float dmg, float radius, Entity & source, 
 		
 		if(closerThan(pos, entity.pos, threshold) && SphereInIO(&entity, Sphere(pos, rad))) {
 			if(entity.ioflags & IO_NPC) {
+				g_vrStrikeGlanced = false;
 				ARX_EQUIPMENT_ComputeDamages(&source, &entity, npcRatio);
+				(g_vrStrikeGlanced ? glanced : landed) = true;
 				ret = true;
 			}
 			if(entity.ioflags & IO_FIX) {
 				damageProp(entity, dmg, &source, nullptr, DAMAGE_TYPE_GENERIC);
+				landed = true;
 				ret = true;
 			}
 		}
 		
 	}
+	
+	// It is a real hit if it was one for any of them
+	g_vrStrikeGlanced = glanced && !landed;
 	
 	return ret;
 }

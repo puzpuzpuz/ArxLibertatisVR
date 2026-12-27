@@ -444,6 +444,9 @@ DamageType getDamageTypeFromWeaponMaterial(std::string_view material) noexcept {
 // VR: the last hit computed was taken by the player's shield
 static bool g_hitBlockedByShield = false;
 
+// VR: the blade of the enemy reached the player past the raised shield, which takes nothing of this hit
+static bool g_bladePassedShield = false;
+
 bool g_vrMeleeHit = false;
 bool g_vrStrikeGlanced = false;
 
@@ -631,7 +634,7 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 	bool blocked = false;
 	#if ARX_HAVE_OPENXR
 	// VR: a shield held up towards the attacker blocks part of the hit (optional)
-	blocked = io_target == entities.player() && blockVRShieldHit(*io_source, dmgs);
+	blocked = io_target == entities.player() && !g_bladePassedShield && blockVRShieldHit(*io_source, dmgs);
 	g_hitBlockedByShield = blocked;
 	if(!blocked)
 	#endif
@@ -989,6 +992,41 @@ static bool passesLine(const Vec3f (&base)[2], const Vec3f (&tip)[2], const Vec3
 	
 	return false;
 }
+
+/*!
+ * Does the raised shield of the player cover this point of the body, seen from the enemy?
+ *
+ * Held still in front of the chest it takes about 9 of 10 blows like this (simulated), and 7 if only the blade itself
+ * counts, see findEnemyBladeContact. Those at the head and past its sides hit.
+ *
+ * \param point In the world, moved to the shield if it is covered
+ */
+static bool isBehindShield(const Entity & shield, const Entity & enemy, Vec3f & point) {
+	
+	const float Margin = 10.f; // cm around the shield
+	
+	const auto & vertices = shield.obj->vertexWorldPositions;
+	const Vec3f from = point;
+	const Vec3f to(enemy.pos.x, point.y, enemy.pos.z);
+	float best = square(Margin);
+	bool covered = false;
+	for(const EERIE_FACE & face : shield.obj->facelist) {
+		if(face.facetype & POLY_HIDE) {
+			continue;
+		}
+		float along = 0.f;
+		Vec3f closest;
+		float distance = segmentTriangleDistance(from, to, vertices[face.vid[0]].v, vertices[face.vid[1]].v,
+		                                         vertices[face.vid[2]].v, along, closest);
+		if(distance <= best) {
+			best = distance;
+			point = closest;
+			covered = true;
+		}
+	}
+	
+	return covered;
+}
 #endif
 
 //! What the weapon of an enemy hits of the player, see findEnemyBladeContact
@@ -1013,15 +1051,17 @@ static EnemyBladeHit findEnemyBladeContact(const Entity & enemy, const Entity & 
 	
 	#if ARX_HAVE_OPENXR
 	
-	// The shield first: it is held in front of the body
-	if(const Entity * shield = getVRRaisedShield(enemy); shield && findBladeContact(*shield, base, tip, contact)) {
+	// The shield first, from as far away as the body: otherwise a blow at the shield would reach the arm behind it first
+	const Entity * shield = getVRRaisedShield(enemy);
+	if(shield && findBladeContact(*shield, base, tip, contact, vr::EnemyBlade::Radius)) {
 		return EnemyBladeHitShield;
 	}
 	
 	std::vector<bool> ignored(io.obj->vertexlist.size(), false);
 	markVRWeaponArms(io, ignored);
 	if(findBladeContact(io, base, tip, contact, vr::EnemyBlade::Radius, &ignored)) {
-		return EnemyBladeHitBody;
+		// A cut from the side can touch the body next to the shield before the shield itself
+		return (shield && isBehindShield(*shield, enemy, contact.point)) ? EnemyBladeHitShield : EnemyBladeHitBody;
 	}
 	
 	Vec3f eyes, neck;
@@ -1116,9 +1156,11 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 	Vec3f base[2];
 	Vec3f tip[2];
 	const bool blade = (io_source == entities.player()) && getVRBladeSweep(base, tip);
+	bool modern = false; // VR: the modern rules
 	bool enemyBlade = false;
 	#if ARX_HAVE_OPENXR
-	enemyBlade = !blade && targ == EntityHandle_Player && (io_source->ioflags & IO_NPC) && isVRModernMelee()
+	modern = isVRModernMelee();
+	enemyBlade = !blade && targ == EntityHandle_Player && (io_source->ioflags & IO_NPC) && modern
 	             && getVREnemyBladeSweep(*io_source, *io_weapon, base, tip);
 	#endif
 	
@@ -1201,6 +1243,7 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 					Color color = (target->ioflags & IO_NPC) ? target->_npcdata->blood_color : Color::white;
 					Vec3f pos = target->obj->vertexWorldPositions[hitpoint].v;
 					
+					bool passedShield = false;
 					if(enemyBlade && target == entities.player()) {
 						BladeContact contact;
 						const EnemyBladeHit bladeHit = findEnemyBladeContact(*io_source, *target, base, tip, contact);
@@ -1212,6 +1255,7 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						} else if(bladeHit == EnemyBladeHitShield) {
 							pos = contact.point;
 						} // Not at the head: the blood would be in the eyes
+						passedShield = (bladeHit != EnemyBladeHitShield);
 						#if ARX_HAVE_OPENXR
 						if(!(flags & 1)) {
 							logVREnemyBlow(*io_source, (bladeHit == EnemyBladeHitShield) ? "hit the shield"
@@ -1235,7 +1279,9 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						g_strikePitch = strikePitch;
 						g_strikeMotion = strikeMotion;
 						const bool glancedBefore = std::exchange(g_vrStrikeGlanced, false);
+						g_bladePassedShield = passedShield;
 						dmgs = ARX_EQUIPMENT_ComputeDamages(io_source, target, ratioaim, &pos);
+						g_bladePassedShield = false;
 						glanced = g_vrStrikeGlanced;
 						g_vrStrikeGlanced = glanced || glancedBefore; // Also if the same swing then touches an object
 						g_strikePitch = -1.f;
@@ -1317,8 +1363,11 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						if(target->ioflags & IO_ITEM)
 							nb = 1;
 						
-						if(glanced) {
-							nb = isMetalArmor(target->armormaterial) ? 10 : 0;
+						// Also while the weapon goes on through the enemy after a hit that was turned aside
+						if((glanced || (modern && struckBefore)) && !isMetalArmor(target->armormaterial)) {
+							nb = 0;
+						} else if(glanced) {
+							nb = 10;
 						}
 
 						ParticleSparkSpawnContinous(pos, nb);

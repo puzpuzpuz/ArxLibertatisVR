@@ -100,6 +100,30 @@ inline float getStrikeTurn(float dt) {
 }
 
 /*!
+ * How far an enemy may still be turned away from the player when it releases a blow (degrees)
+ *
+ * It cannot catch up during the blow (see getStrikeTurn). Up to this, blows hit a player who stands still as often as
+ * straight ahead, at 20 to 30° half of those with a sword miss.
+ */
+constexpr float StrikeFacing = 15.f;
+
+/*!
+ * How near an enemy with a weapon has to be to release a blow at the player (cm)
+ *
+ * In the game that is 220 cm, which its hit spheres bridge. The blade itself does not reach that far: half of the blows
+ * hit up to about 85 cm more than its length, a bit less here as the enemy should not strike at the end of its reach.
+ *
+ * \param length  From the hand to the tip of the weapon
+ * \param stop    Where the enemy stops walking towards the player: from there it must strike in any case
+ * \param longest The distance of the game
+ */
+inline float getStrikeDistance(float length, float stop, float longest) {
+	const float ArmReach = 75.f; // With the body leaning forward, and the thickness of the player
+	const float Margin = 20.f;
+	return std::min(std::max(length + ArmReach, stop + Margin), longest);
+}
+
+/*!
  * The blade of an enemy during a blow: where it was in the last frame and where it is now
  *
  * The tip of a sword moves up to 20 m/s, 28 cm in a frame at 72 Hz: checked only where it is in each frame, it could

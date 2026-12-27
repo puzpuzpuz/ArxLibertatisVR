@@ -1163,6 +1163,11 @@ bool getVREnemyBladeSweep(const Entity & enemy, const Entity & weapon, Vec3f (&b
 	return true;
 }
 
+float getVRWeaponLength(const Entity & weapon) {
+	Vec3f base, tip;
+	return (weapon.obj && getWeaponLine(weapon, base, tip)) ? glm::distance(base, tip) : 0.f;
+}
+
 void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices) {
 	
 	if(!g_weaponWasDrawn) {

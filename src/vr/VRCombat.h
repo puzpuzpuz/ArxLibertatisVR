@@ -69,6 +69,9 @@ struct TransformInfo;
  */
 [[nodiscard]] bool getVREnemyBladeSweep(const Entity & enemy, const Entity & weapon, Vec3f (&base)[2], Vec3f (&tip)[2]);
 
+//! \return how long a held weapon is from the hand to its farthest point (cm), 0 if it has no place for the hand
+[[nodiscard]] float getVRWeaponLength(const Entity & weapon);
+
 /*!
  * Mark the vertices of the arms of the player that hold the drawn weapon: a blow does not hit them, they are in its way
  * whenever the player strikes

@@ -159,6 +159,21 @@ int main() {
 		check(turned < 0.75f * sidestep, "a sidestep must get out of the blow");
 	}
 	
+	// An enemy strikes from where its weapon reaches the player, and always from where it stops walking
+	const float GameDistance = 220.f;
+	struct Weapon { float length; float reach; }; // cm, and from where half of the blows hit (simulated)
+	for(const Weapon & weapon : { Weapon{ 44.f, 140.f }, Weapon{ 76.f, 170.f }, Weapon{ 86.f, 170.f },
+	                              Weapon{ 108.f, 200.f } }) {
+		const float distance = vr::getStrikeDistance(weapon.length, 100.f, GameDistance);
+		check(distance < weapon.reach, "an enemy must not strike from where most blows fall short");
+		check(distance > weapon.reach - 30.f, "an enemy must not come closer than needed to strike");
+	}
+	for(float stop : { 0.f, 100.f, 150.f, 199.f }) {
+		check(vr::getStrikeDistance(0.f, stop, GameDistance) > stop, "an enemy must strike from where it stops");
+	}
+	check(vr::getStrikeDistance(200.f, 100.f, GameDistance) == GameDistance, "not farther than in the game");
+	check(vr::getStrikeDistance(50.f, 400.f, GameDistance) == GameDistance, "not farther than in the game");
+	
 	// The blade of an enemy is followed from frame to frame of the same blow
 	for(int hz : { 36, 72, 90, 120 }) {
 		const double dt = 1.0 / double(hz);
