@@ -469,6 +469,14 @@ int main() {
 	recovery.reset();
 	check(recovery.getMaxRatio() == 1.f, "full strength after a reset");
 	
+	// A hit that the armor turned aside takes half of it: the next one can still be strong
+	check(recovery.getStrength() == 1.f, "the gauge must show the full strength");
+	recovery.strike(1.f * vr::StrikeRecovery::GlanceCost, FullTime);
+	check(std::abs(recovery.getMaxRatio() - 0.5f) < 0.001f, "a glancing blow must take less strength than a hit");
+	recovery.strike(1.f);
+	check(recovery.getStrength() == 0.f, "the gauge must be empty after the strongest hit");
+	recovery.reset();
+	
 	// Putting a weapon away does not speed up recovery from its hit to the pace of punches
 	recovery.strike(1.f, FullTime);
 	recovery.update(1.f, 0.f);

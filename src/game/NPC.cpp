@@ -1091,6 +1091,35 @@ void ARX_PHYSICS_Apply() {
 	}
 }
 
+// Define Time of Strike Damage
+static const float STRIKE_MUL = 0.25f;
+static const float STRIKE_MUL2 = 0.8f;
+
+#if ARX_HAVE_OPENXR
+/*!
+ * VR, with the modern rules: is this NPC striking at the player, from the release of the blow until it cannot hit
+ * anymore? It turns only slowly then, so that the player can step out of the way (see vr::getStrikeTurn).
+ */
+static bool isCommittedToStrike(Entity * io) {
+	
+	if(!isVRModernMelee() || !(io->ioflags & IO_NPC) || io->targetinfo != EntityHandle_Player) {
+		return false;
+	}
+	
+	const AnimLayer & layer = io->animlayer[1];
+	for(AnimationNumber first : { ANIM_BARE_STRIKE_LEFT, ANIM_1H_STRIKE_LEFT, ANIM_2H_STRIKE_LEFT,
+	                              ANIM_DAGGER_STRIKE_LEFT }) {
+		for(int j = 0; j < 4; j++) { // Left, right, top and bottom, each with a start, a cycle and a strike
+			if(isCurrentAnimation(io, 1, AnimationNumber(first + j * 3))) {
+				return layer.ctime <= layer.cur_anim->anims[0]->anim_time * STRIKE_MUL2;
+			}
+		}
+	}
+	
+	return false;
+}
+#endif
+
 void FaceTarget2(Entity * io) {
 	
 	if(io->ioflags & IO_NPC) {
@@ -1121,6 +1150,11 @@ void FaceTarget2(Entity * io) {
 		return;
 	
 	float rot = 0.33f * g_framedelay;
+	#if ARX_HAVE_OPENXR
+	if(isCommittedToStrike(io)) {
+		rot = vr::getStrikeTurn(g_framedelay * 0.001f);
+	}
+	#endif
 	
 	if(glm::abs(tt) < rot)
 		rot = glm::abs(tt);
@@ -1520,9 +1554,6 @@ static void finishAnimBeforeEvading(Entity * io) {
 	}
 }
 
-// Define Time of Strike Damage
-static const float STRIKE_MUL = 0.25f;
-static const float STRIKE_MUL2 = 0.8f;
 static const float STRIKE_DISTANCE = 220.f;
 
 /*!
@@ -1780,6 +1811,11 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 				} else if(isCurrentAnimation(io, 1, strike)) {
 					
 					if(layer1.flags & EA_ANIMEND) {
+						#if ARX_HAVE_OPENXR
+						if(!(io->ioflags & IO_HIT) && io->targetinfo == EntityHandle_Player) {
+							logVREnemyBlow(*io, "missed");
+						}
+						#endif
 						io->ioflags &= ~IO_HIT;
 						changeAnimation(io, 1, ready);
 					} else {

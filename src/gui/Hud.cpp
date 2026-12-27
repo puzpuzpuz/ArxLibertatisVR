@@ -45,6 +45,7 @@
 #include "graphics/particle/ParticleEffects.h"
 #include "graphics/data/TextureContainer.h"
 
+#include "gui/CinematicBorder.h"
 #include "gui/Cursor.h"
 #include "gui/Dragging.h"
 #include "gui/Interface.h"
@@ -67,6 +68,7 @@
 #include "Configure.h"
 
 #if ARX_HAVE_OPENXR
+#include "vr/VRCombat.h"
 #include "vr/VRControls.h"
 #endif
 
@@ -86,6 +88,10 @@ HitStrengthGauge::HitStrengthGauge()
 	, m_flashActive(false)
 	, m_flashTime(0)
 	, m_flashIntensity(0.f)
+	, m_visible(false)
+	, m_showsRecovery(false)
+	, m_strength(1.f)
+	, m_fullTime(1s)
 { }
 
 void HitStrengthGauge::init() {
@@ -106,11 +112,41 @@ void HitStrengthGauge::requestFlash(float flashIntensity) {
 void HitStrengthGauge::updateRect(const Rectf & parent) {
 	m_rect = createChild(parent, Anchor_BottomCenter, m_size * m_scale, Anchor_BottomCenter);
 	m_rect.move(0.f, -2.f);
+	if(m_showsRecovery) {
+		m_rect.move(0.f, -45.f * m_scale); // Room for the round backing around it (see getVRHudAreas)
+	}
 	
 	m_hitRect = createChild(m_rect, Anchor_Center, m_hitSize * m_scale, Anchor_Center);
 }
 
+/*!
+ * VR: the strength that the player has for the next hit. Swings are not charged, but heavy ones take strength that has
+ * to come back (see vr::StrikeRecovery).
+ *
+ * \return false if strikes are charged like in the original game
+ */
+static bool getRecoveringStrength([[maybe_unused]] float & strength) {
+	#if ARX_HAVE_OPENXR
+	if(isVRMeleeActive()) {
+		strength = getVRStrength();
+		return true;
+	}
+	#endif
+	return false;
+}
+
 void HitStrengthGauge::update() {
+	
+	m_showsRecovery = getRecoveringStrength(m_strength);
+	if(m_showsRecovery) {
+		// Only while strength is missing, and for a moment when it is all back. The open inventory covers its place.
+		const PlatformDuration ShowFull = 400ms;
+		m_fullTime = (m_strength < 1.f) ? 0 : std::min(m_fullTime + g_platformTime.lastFrameDuration(), ShowFull);
+		m_visible = m_fullTime < ShowFull && !(player.Interface & (INTER_INVENTORY | INTER_INVENTORYALL))
+		            && !cinematicBorder.isActive();
+	} else {
+		m_visible = (player.Interface & INTER_COMBATMODE) != 0;
+	}
 	
 	if(!player.isAiming()) {
 		m_intensity = 0.2f;
@@ -135,7 +171,14 @@ void HitStrengthGauge::update() {
 
 void HitStrengthGauge::draw() {
 	
-	{
+	if(m_showsRecovery) {
+		// Filled from left to right (there is some space next to the picture), bright once it is full
+		const float filled = glm::mix(0.05f, 0.94f, m_strength);
+		Rectf rect = m_rect;
+		rect.right = rect.left + rect.width() * filled;
+		Color color = Color::gray(m_strength < 1.f ? 0.7f : 1.f);
+		EERIEDrawBitmap_uv(rect, 0.0001f, m_fullTex, color, 0.f, 0.f, filled, 1.f);
+	} else {
 		UseRenderState state(render2D().blendAdditive());
 		EERIEDrawBitmap(m_rect, 0.0001f, m_fullTex, Color::gray(m_intensity));
 	}
@@ -1485,7 +1528,7 @@ void HudRoot::draw() {
 	UseRenderState state(render2D());
 	UseTextureState textureState(getInterfaceTextureFilter(), TextureStage::WrapClamp);
 	
-	if(player.Interface & INTER_COMBATMODE) {
+	if(hitStrengthGauge.isVisible()) {
 		hitStrengthGauge.draw();
 	}
 	

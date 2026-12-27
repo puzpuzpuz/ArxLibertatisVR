@@ -364,6 +364,7 @@ public:
 	static constexpr float WeaponStrikeTime = 1.6f; //!< s, the game's strike animations without the charge
 	static constexpr float PunchTime = 1.1f;        //!< s, those of a punch, which the game does not charge
 	static constexpr float MinRatio = 0.1f;         //!< The game's weakest strike, always possible
+	static constexpr float GlanceCost = 0.5f;       //!< Part of the strength taken by a hit that the armor turned aside
 	
 	/*!
 	 * \param dt       s since the last update
@@ -381,6 +382,9 @@ public:
 	
 	//! \return the largest strike ratio now
 	[[nodiscard]] float getMaxRatio() const { return std::max(m_strength, MinRatio); }
+	
+	//! \return how much of the strength is there, from 0 (just after the strongest hit) to 1
+	[[nodiscard]] float getStrength() const { return m_strength; }
 	
 	//! A hit landed with this strike ratio, using a weapon with this full recovery time (s)
 	void strike(float ratio, float fullTime = 0.f) {

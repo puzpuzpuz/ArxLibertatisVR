@@ -184,11 +184,15 @@ passage or right after arriving. Objects in your hands go into the inventory whe
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
 swings hit harder. A heavy hit takes strength, which comes back in about three seconds (longer with two-handed weapons,
 about one second for punches): until then your hits are weaker, however hard you swing. A normal punch does the full
-damage of the original game, a light one less. One swing hits one enemy, the first one the blade touches, and slashing back
-is the next swing. Doors and other objects are damaged once per swing. Enemies try to dodge your strikes, and attacking ends
-the Invisibility spell, like in the original game. A shield is on the arm opposite the main hand. Held up towards an
-attacker it blocks part of the hit (the Defense skill helps; VR settings → Physical shield block). How you hold the weapon
-and put it away depends on VR settings → Weapon auto-hold:
+damage of the original game, a light one less. A small gauge in the lower middle of the view shows the strength while it
+comes back. One swing hits one enemy, the first one the blade touches, and slashing back is the next swing. Doors and
+other objects are damaged once per swing. Enemies try to dodge your strikes, and attacking ends the Invisibility spell,
+like in the original game. Hits that the armor of an enemy turns aside only tick in the hand and sound of metal or
+cloth. The weapons of enemies hit where their blade is, and enemies hardly turn during a blow: step or lean out of its
+way, best to your right, away from the hand with the weapon. VR settings → Melee combat → Classic brings back the rules
+of the original game for enemy blows and for hits that are turned aside. A shield is on the arm opposite the main hand.
+Held up towards an attacker it blocks part of the hit (the Defense skill helps; VR settings → Physical shield block).
+How you hold the weapon and put it away depends on VR settings → Weapon auto-hold:
 
 - **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts
   it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with that hand (also
@@ -211,9 +215,9 @@ keyboard next to the menu.
 
 ## VR settings
 
-Options → VR settings: turning, snap angle or smooth speed, comfort vignette, physical shield block, improved rune
-drawing, weapon auto-hold, pointing with the inventory button, movement direction, main hand, height, throw strength,
-and the desktop view (full screen, window or off; applied after a restart).
+Options → VR settings: turning, snap angle or smooth speed, comfort vignette, melee combat (modern or classic), physical
+shield block, improved rune drawing, weapon auto-hold, pointing with the inventory button, movement direction, main
+hand, height, throw strength, and the desktop view (full screen, window or off; applied after a restart).
 
 More settings are in the `[vr]` section of `cfg.ini`. The OpenXR runtime is chosen with `runtime=`:
 

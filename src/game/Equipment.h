@@ -151,6 +151,12 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
  * the script command forceanim)
  */
 extern bool g_vrMeleeHit;
+
+/*!
+ * VR: the armor turned the last strike of the player aside (in the game: it missed), it must not feel like a hit. Only
+ * set with the modern rules, see isVRModernMelee. Clear it before a strike.
+ */
+extern bool g_vrStrikeGlanced;
  
 void ARX_EQUIPMENT_IdentifyAll();
 

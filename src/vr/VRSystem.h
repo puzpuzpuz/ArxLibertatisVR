@@ -314,7 +314,7 @@ private:
 	//! Show the loot of a dead NPC like a sheet of paper lying on the body, see \ref VRHudAreas
 	void updateLootPanel(const VRHudAreas & areas);
 	//! Show the name of the pointed object above it, facing the user, see VRHudAreas
-	//! Show icons in the view, following the head: the stealth icon, see \ref VRHudAreas
+	//! Show icons in the view, following the head: the stealth icon and the strength gauge, see \ref VRHudAreas
 	void updateViewIconPanels(const VRHudAreas & areas);
 	//! The open book held in a hand, see \ref VRHudAreas
 	void updateBookPanel(const VRHudAreas & areas);

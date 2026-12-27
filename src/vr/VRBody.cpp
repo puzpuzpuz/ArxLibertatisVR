@@ -2998,6 +2998,24 @@ bool getVRForearm(VRHand hand, Vec3f & elbow, Vec3f & wrist) {
 	return true;
 }
 
+void markVRArmVertices(const EERIE_3DOBJ & object, VRHand hand, std::vector<bool> & vertices) {
+	
+	const VertexGroupId arm = getBodyBones(object).arms[hand].shoulder;
+	if(!arm || !object.m_skeleton || vertices.size() != object.vertexlist.size()) {
+		return;
+	}
+	
+	const Skeleton & skeleton = *object.m_skeleton;
+	for(VertexGroupId bone : skeleton.bones.handles()) {
+		if(bone == arm || isBoneDescendant(skeleton, bone, arm)) {
+			for(VertexId vertex : object.m_boneVertices[bone]) {
+				vertices[size_t(vertex)] = true;
+			}
+		}
+	}
+	
+}
+
 bool getVRWristPose(VRHand hand, Vec3f & position, glm::quat & gripOrientation) {
 	
 	const WristPose & pose = g_wristPoses[hand];

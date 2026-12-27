@@ -338,6 +338,12 @@ public:
 		//! A shield raised towards a melee attacker blocks part of the hit, more with the Defense skill (VRCombat)
 		bool shieldBlock;
 
+		/*!
+		 * Enemy weapons hit where their blade is, enemies turn slowly during a blow, and hits that the armor turns aside
+		 * feel like that (VRCombat). Off: like in the original game
+		 */
+		bool modernMelee;
+
 		//! Living NPCs stop the hands and the held weapons: their bones are physics bodies (VRBody, needs Jolt)
 		bool npcContact;
 

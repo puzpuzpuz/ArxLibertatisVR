@@ -147,6 +147,43 @@ int main() {
 		
 	}
 	
+	// During a blow, an enemy turns as far in a second at any frame rate, and not far enough to follow a sidestep
+	check(vr::getStrikeTurn(-1.f) == 0.f, "an enemy must not turn in negative time");
+	for(int hz : { 36, 72, 90, 120 }) {
+		float turned = 0.f;
+		for(int frame = 0; frame < hz / 2; frame++) {
+			turned += vr::getStrikeTurn(1.f / float(hz));
+		}
+		check(std::abs(turned - 0.5f * vr::getStrikeTurn(1.f)) < 0.01f, "an enemy must turn as fast at any frame rate");
+		const float sidestep = std::atan2(50.f, 110.f) * 180.f / Pi; // 50 cm to the side, 110 cm away, in half a second
+		check(turned < 0.75f * sidestep, "a sidestep must get out of the blow");
+	}
+	
+	// The blade of an enemy is followed from frame to frame of the same blow
+	for(int hz : { 36, 72, 90, 120 }) {
+		const double dt = 1.0 / double(hz);
+		const double start = 100000.0; // s, after a day of playing
+		vr::EnemyBlade blade;
+		glm::vec3 last(0.f);
+		for(int frame = 0; frame < hz; frame++) {
+			const float angle = Pi * float(frame) / float(hz);
+			const glm::vec3 base(10.f, -100.f, 0.f);
+			const glm::vec3 tip = base + 90.f * glm::vec3(std::cos(angle), 0.f, std::sin(angle));
+			for(int again = 0; again < 2; again++) { // Asking twice in a frame changes nothing
+				blade.update(start + double(frame) * dt, base, tip);
+				check(blade.tip(1) == tip && blade.base(1) == base, "the blade must be where it is now");
+				check(blade.tip(0) == (frame == 0 ? tip : last), "the blade must come from where it was in the last frame");
+			}
+			last = tip;
+		}
+		// The next blow, and one after loading a save: not from where the last one ended
+		for(double time : { start + 2.0, 50.0 }) {
+			const glm::vec3 tip(0.f, -50.f, float(time));
+			blade.update(time, glm::vec3(0.f), tip);
+			check(blade.tip(0) == tip && blade.tip(1) == tip, "a new blow must not start at the end of the last one");
+		}
+	}
+	
 	// Only from its start until its end
 	vr::NoticedStrike noticed;
 	check(!noticed.isNoticed(), "nothing to notice before the first strike");

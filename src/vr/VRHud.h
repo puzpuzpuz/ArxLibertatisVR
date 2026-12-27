@@ -42,6 +42,7 @@ struct VRHudAreas {
 	int bookWidth = 0; //!< Width the book (with its bookmarks) has or would have: the scale of a held note
 	Rect gauges;    //!< Health and mana gauges, next to each other
 	Rect equipment; //!< Damaged equipment icons (weapon and armor status)
+	Rect strength;  //!< Strength for the next hit, while it comes back (shown in the lower middle of the view)
 	Rect stealth;   //!< Stealth icon, while hidden (shown in the lower left of the view)
 	Rect levelUp;   //!< Level up icon, while there are points to allocate
 	Rect changeLevel; //!< Stairs icon, while the player can change level by jumping (see hasWalkedIntoNextLevel)

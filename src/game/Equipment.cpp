@@ -48,6 +48,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include <cstring>
 #include <algorithm>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -107,6 +108,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #if ARX_HAVE_OPENXR
 #include "vr/VRCombat.h"
 #include "vr/VRControls.h"
+#include "vr/VREnemyTiming.h"
 #else
 //! There is no weapon held in VR in builds without VR
 static bool getVRBladeSweep(Vec3f (& /* base */)[2], Vec3f (& /* tip */)[2]) {
@@ -443,6 +445,28 @@ DamageType getDamageTypeFromWeaponMaterial(std::string_view material) noexcept {
 static bool g_hitBlockedByShield = false;
 
 bool g_vrMeleeHit = false;
+bool g_vrStrikeGlanced = false;
+
+static bool isMetalArmor(std::string_view material) {
+	return material == "metal" || material == "metal_chain";
+}
+
+#if ARX_HAVE_OPENXR
+/*!
+ * VR: the sound of a strike that the armor turned aside, different from that of a hit: the blade on metal, or on cloth
+ *
+ * Creatures without armor sound like flesh, with a hit as well as with a miss of the game.
+ */
+static void playGlanceSound(std::string_view armor, std::string_view weapon, const Vec3f & pos, Entity * source) {
+	if(weapon == "dagger" || weapon == "sword" || weapon == "axe" || weapon == "club") {
+		const bool metal = isMetalArmor(armor);
+		ARX_SOUND_PlayCollision(weapon, metal ? "metal" : "cloth", metal ? 0.8f : 1.f, 1.f, pos, source);
+	} else {
+		// There are no such sounds for fists
+		ARX_SOUND_PlayCollision(armor, weapon, 0.4f, 1.f, pos, source);
+	}
+}
+#endif
 
 /*!
  * Does hitting this target wear the weapon of the source?
@@ -585,15 +609,22 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 	#endif
 	float power = std::min(1.f, dmgs * 0.05f) * 0.1f + 0.9f;
 	
+	float chance = 100.f - (ac - attack);
+	const bool missed = Random::getf(0.f, 100.f) > chance;
+	#if ARX_HAVE_OPENXR
+	if(missed && io_source == entities.player()) {
+		logVRHit(*io_target, ratioaim, 0.f);
+		if(isVRModernMelee()) {
+			g_vrStrikeGlanced = true;
+			playGlanceSound(amat, wmat, pos, io_source);
+			return 0.f;
+		}
+	}
+	#endif
+	
 	ARX_SOUND_PlayCollision(amat, wmat, power, 1.f, pos, io_source);
 	
-	float chance = 100.f - (ac - attack);
-	if(Random::getf(0.f, 100.f) > chance) {
-		#if ARX_HAVE_OPENXR
-		if(io_source == entities.player()) {
-			logVRHit(*io_target, ratioaim, 0.f);
-		}
-		#endif
+	if(missed) {
 		return 0.f;
 	}
 
@@ -823,22 +854,27 @@ struct BladeContact {
 	float time = 0.f;   // When it touched the body, from the last frame (0) to this one (1)
 };
 
+const float BladeRadius = 4.f; // The thickness of the blade of the player and of the clothes
+
 /*!
  * Where the blade crossed the body of the target first, between the last frame and this one (a fast swing moves the
  * blade further than the limbs are thick between two frames)
+ *
+ * \param contactDistance How near the blade has to come (cm)
+ * \param ignored         The vertices that it does not hit, one entry for each vertex of the target
  */
-bool findBladeContact(const Entity & target, const Vec3f (&base)[2], const Vec3f (&tip)[2], BladeContact & contact) {
+bool findBladeContact(const Entity & target, const Vec3f (&base)[2], const Vec3f (&tip)[2], BladeContact & contact,
+                      float contactDistance = BladeRadius, const std::vector<bool> * ignored = nullptr) {
 
-	const float ContactDistance = 4.f; // The thickness of the blade and of the clothes
-	const float StepDistance = 2.f;    // The blade is checked at least every 2 cm of its movement
+	const float StepDistance = contactDistance * 0.5f; // The blade is checked at least that often along its movement
 	const auto & vertices = target.obj->vertexWorldPositions;
 	
 	// Only the triangles near the moving blade
-	Vec3f low = glm::min(glm::min(base[0], base[1]), glm::min(tip[0], tip[1])) - Vec3f(ContactDistance);
-	Vec3f high = glm::max(glm::max(base[0], base[1]), glm::max(tip[0], tip[1])) + Vec3f(ContactDistance);
+	Vec3f low = glm::min(glm::min(base[0], base[1]), glm::min(tip[0], tip[1])) - Vec3f(contactDistance);
+	Vec3f high = glm::max(glm::max(base[0], base[1]), glm::max(tip[0], tip[1])) + Vec3f(contactDistance);
 	std::vector<const EERIE_FACE *> faces;
 	for(const EERIE_FACE & face : target.obj->facelist) {
-		if(face.facetype & POLY_HIDE) {
+		if((face.facetype & POLY_HIDE) || (ignored && (*ignored)[size_t(face.vid[0])])) {
 			continue;
 		}
 		const Vec3f & a = vertices[face.vid[0]].v;
@@ -862,7 +898,7 @@ bool findBladeContact(const Entity & target, const Vec3f (&base)[2], const Vec3f
 		Vec3f p = glm::mix(base[0], base[1], t);
 		Vec3f q = glm::mix(tip[0], tip[1], t);
 		
-		float best = square(ContactDistance);
+		float best = square(contactDistance);
 		const EERIE_FACE * hit = nullptr;
 		float along = 0.f;
 		Vec3f point(0.f);
@@ -931,6 +967,74 @@ bool isVRBladeInNPC() {
 	}
 	
 	return false;
+}
+
+#if ARX_HAVE_OPENXR
+//! \return true if the blade came this close to the line from a to b, between the last frame and this one
+static bool passesLine(const Vec3f (&base)[2], const Vec3f (&tip)[2], const Vec3f & a, const Vec3f & b,
+                       float distance) {
+	
+	const float StepDistance = 4.f; // The blade is checked at least every 4 cm of its movement
+	float movement = std::max(glm::distance(base[0], base[1]), glm::distance(tip[0], tip[1]));
+	int steps = glm::clamp(int(std::ceil(movement / StepDistance)), 1, 32);
+	for(int step = 0; step <= steps; step++) {
+		float t = float(step) / float(steps);
+		float s = 0.f;
+		Vec3f closest;
+		if(closestSegmentSegment(glm::mix(base[0], base[1], t), glm::mix(tip[0], tip[1], t), a, b, s, closest)
+		   <= square(distance)) {
+			return true;
+		}
+	}
+	
+	return false;
+}
+#endif
+
+//! What the weapon of an enemy hits of the player, see findEnemyBladeContact
+enum EnemyBladeHit {
+	EnemyBladeHitNothing,
+	EnemyBladeHitBody,
+	EnemyBladeHitHead,
+	EnemyBladeHitShield,
+};
+
+/*!
+ * VR: what the blade of an enemy hits of the player in this frame of a blow
+ *
+ * The hit spheres of the game reach about 70 cm around some points of the weapon: every blow at a player in front of
+ * the enemy hit, avoided or not.
+ *
+ * \param io      The player
+ * \param contact Where, for the body and the shield
+ */
+static EnemyBladeHit findEnemyBladeContact(const Entity & enemy, const Entity & io, const Vec3f (&base)[2],
+                                           const Vec3f (&tip)[2], BladeContact & contact) {
+	
+	#if ARX_HAVE_OPENXR
+	
+	// The shield first: it is held in front of the body
+	if(const Entity * shield = getVRRaisedShield(enemy); shield && findBladeContact(*shield, base, tip, contact)) {
+		return EnemyBladeHitShield;
+	}
+	
+	std::vector<bool> ignored(io.obj->vertexlist.size(), false);
+	markVRWeaponArms(io, ignored);
+	if(findBladeContact(io, base, tip, contact, vr::EnemyBlade::Radius, &ignored)) {
+		return EnemyBladeHitBody;
+	}
+	
+	Vec3f eyes, neck;
+	if(getVRHeadLine(io, eyes, neck)
+	   && passesLine(base, tip, eyes, neck, vr::EnemyBlade::HeadRadius + vr::EnemyBlade::Radius)) {
+		return EnemyBladeHitHead;
+	}
+	
+	#else
+	ARX_UNUSED(enemy), ARX_UNUSED(io), ARX_UNUSED(base), ARX_UNUSED(tip), ARX_UNUSED(contact);
+	#endif
+	
+	return EnemyBladeHitNothing;
 }
 
 //! The hit sphere of the weapon at this action point, false if it is not a hit point
@@ -1012,6 +1116,11 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 	Vec3f base[2];
 	Vec3f tip[2];
 	const bool blade = (io_source == entities.player()) && getVRBladeSweep(base, tip);
+	bool enemyBlade = false;
+	#if ARX_HAVE_OPENXR
+	enemyBlade = !blade && targ == EntityHandle_Player && (io_source->ioflags & IO_NPC) && isVRModernMelee()
+	             && getVREnemyBladeSweep(*io_source, *io_weapon, base, tip);
+	#endif
 	
 	// One swing hits one enemy: not several at once because they were touched in the same frame
 	Entity * struckNpc = nullptr;
@@ -1092,8 +1201,28 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 					Color color = (target->ioflags & IO_NPC) ? target->_npcdata->blood_color : Color::white;
 					Vec3f pos = target->obj->vertexWorldPositions[hitpoint].v;
 					
+					if(enemyBlade && target == entities.player()) {
+						BladeContact contact;
+						const EnemyBladeHit bladeHit = findEnemyBladeContact(*io_source, *target, base, tip, contact);
+						if(bladeHit == EnemyBladeHitNothing) {
+							continue; // Not hit yet, or avoided
+						}
+						if(bladeHit == EnemyBladeHitBody) {
+							pos = target->obj->vertexWorldPositions[contact.vertex].v;
+						} else if(bladeHit == EnemyBladeHitShield) {
+							pos = contact.point;
+						} // Not at the head: the blood would be in the eyes
+						#if ARX_HAVE_OPENXR
+						if(!(flags & 1)) {
+							logVREnemyBlow(*io_source, (bladeHit == EnemyBladeHitShield) ? "hit the shield"
+							                           : (bladeHit == EnemyBladeHitHead) ? "hit the head" : "hit the body");
+						}
+						#endif
+					}
+					
 					float dmgs = 0.f;
 					bool shieldHit = false;
+					bool glanced = false; // VR: turned aside by the armor
 					if(!(flags & 1) && !struckBefore) {
 						
 						if(struck) {
@@ -1105,7 +1234,10 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						
 						g_strikePitch = strikePitch;
 						g_strikeMotion = strikeMotion;
+						const bool glancedBefore = std::exchange(g_vrStrikeGlanced, false);
 						dmgs = ARX_EQUIPMENT_ComputeDamages(io_source, target, ratioaim, &pos);
+						glanced = g_vrStrikeGlanced;
+						g_vrStrikeGlanced = glanced || glancedBefore; // Also if the same swing then touches an object
 						g_strikePitch = -1.f;
 						g_strikeMotion = Vec3f(0.f);
 						// VR: a hit taken by the shield sparks instead of bleeding
@@ -1125,7 +1257,7 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 								}
 							}
 
-							if(paralyse > 0.f) {
+							if(paralyse > 0.f && !glanced) {
 								GameDuration ptime = std::chrono::duration<float, std::milli>(std::min(dmgs * 1000.f, paralyse));
 								ARX_SPELLS_Launch(SPELL_PARALYSE,
 								                  *io_weapon,
@@ -1184,6 +1316,10 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 
 						if(target->ioflags & IO_ITEM)
 							nb = 1;
+						
+						if(glanced) {
+							nb = isMetalArmor(target->armormaterial) ? 10 : 0;
+						}
 
 						ParticleSparkSpawnContinous(pos, nb);
 						spawnAudibleSound(pos, *io_source);

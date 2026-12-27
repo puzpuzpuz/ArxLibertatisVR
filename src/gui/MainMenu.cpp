@@ -1902,6 +1902,18 @@ public:
 		#endif
 
 		{
+			std::string_view label = getLocalised("system_menus_options_vr_melee", "Melee combat");
+			auto cb = std::make_unique<CycleTextWidget>(sliderSize(), hFontMenu, label);
+			cb->addEntry(getLocalised("system_menus_options_vr_melee_classic", "Classic"));
+			cb->addEntry(getLocalised("system_menus_options_vr_melee_modern", "Modern"));
+			cb->setValue(config.vr.modernMelee ? 1 : 0);
+			cb->valueChanged = [](int pos, std::string_view /* string */) noexcept {
+				config.vr.modernMelee = (pos == 1);
+			};
+			addCenter(std::move(cb));
+		}
+
+		{
 			std::string_view label = getLocalised("system_menus_options_vr_shield_block", "Physical shield block");
 			auto cb = std::make_unique<CheckboxWidget>(checkboxSize(), hFontMenu, label);
 			cb->setChecked(config.vr.shieldBlock);

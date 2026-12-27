@@ -20,6 +20,9 @@
 #ifndef ARX_VR_VRCOMBAT_H
 #define ARX_VR_VRCOMBAT_H
 
+#include <string_view>
+#include <vector>
+
 #include "math/Types.h"
 #include "vr/VRInput.h"
 
@@ -41,6 +44,12 @@ struct TransformInfo;
 //! \return true if VR handles the combat (the game's strike and bow animations are skipped)
 [[nodiscard]] bool isVRMeleeActive();
 
+/*!
+ * \return true if VR handles the combat with the modern rules ([vr] modern_melee): enemy weapons hit where their blade
+ *         is, enemies turn slowly during a blow, and hits that the armor turns aside feel like that
+ */
+[[nodiscard]] bool isVRModernMelee();
+
 //! \return true during a swing or punch of the player that enemies try to dodge, see vr::NoticedStrike
 [[nodiscard]] bool isVRStrikeNoticed();
 
@@ -51,6 +60,36 @@ struct TransformInfo;
  * \return false without a weapon held in VR
  */
 [[nodiscard]] bool getVRBladeSweep(Vec3f (&base)[2], Vec3f (&tip)[2]);
+
+/*!
+ * The weapon of an enemy during a blow, from its hand to the farthest point, in the world: the last frame (index 0) and
+ * this frame (index 1). Call it in every frame of the blow.
+ *
+ * \return false if the weapon has no place in the hand
+ */
+[[nodiscard]] bool getVREnemyBladeSweep(const Entity & enemy, const Entity & weapon, Vec3f (&base)[2], Vec3f (&tip)[2]);
+
+/*!
+ * Mark the vertices of the arms of the player that hold the drawn weapon: a blow does not hit them, they are in its way
+ * whenever the player strikes
+ *
+ * \param io       The player
+ * \param vertices One entry for each vertex of the player model
+ */
+void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices);
+
+/*!
+ * The head of the player (io), which is hidden in the view: from between the eyes to the neck, in the world
+ *
+ * \return false if the player is not seen from its own eyes: the head is not hidden then
+ */
+[[nodiscard]] bool getVRHeadLine(const Entity & io, Vec3f & eyes, Vec3f & neck);
+
+//! \return the shield of the player if it is held up towards the attacker (see blockVRShieldHit), otherwise nullptr
+[[nodiscard]] Entity * getVRRaisedShield(const Entity & attacker);
+
+//! \return how much strength the player has for the next hit, from 0 to 1 (see vr::StrikeRecovery)
+[[nodiscard]] float getVRStrength();
 
 //! \return true while the bow is drawn: both triggers are used for archery (not for magic or use)
 [[nodiscard]] bool isVRArcheryActive();
@@ -104,6 +143,13 @@ void updateVRCombat();
  * \param damage 0 if the hit missed
  */
 void logVRHit(const Entity & target, float ratio, float damage);
+
+/*!
+ * Write a blow of an enemy at the player to the log, to tune how well blows can be avoided. Only with the modern rules.
+ *
+ * \param result What it did, e.g. "hit the body"
+ */
+void logVREnemyBlow(const Entity & enemy, std::string_view result);
 
 //! Forget the held torch and the archery state when the level is cleared (loading a save, changing level)
 void resetVRCombatLevelState();
