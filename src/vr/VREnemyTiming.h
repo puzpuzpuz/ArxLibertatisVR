@@ -137,11 +137,15 @@ public:
 	static constexpr float HeadRadius = 10.f; //!< cm, of the player's head around the line from the eyes to the neck
 	static constexpr double MaxGap = 0.1;     //!< s, after a longer time it is another blow, not the same movement
 	
-	//! Call it once per frame of the blow, with the time of the game (s)
-	void update(double time, const glm::vec3 & base, const glm::vec3 & tip) {
+	/*!
+	 * Call it once per frame of the blow, with the time of the game (s)
+	 *
+	 * \return true if a new blow starts
+	 */
+	bool update(double time, const glm::vec3 & base, const glm::vec3 & tip) {
 		const double gap = time - m_time;
 		if(m_tracked && gap == 0.0) {
-			return; // Again in the same frame
+			return false; // Again in the same frame
 		}
 		const bool moved = m_tracked && gap > 0.0 && gap <= MaxGap; // Loading a save turns the time back
 		m_base[0] = moved ? m_base[1] : base;
@@ -150,6 +154,7 @@ public:
 		m_tip[1] = tip;
 		m_time = time;
 		m_tracked = true;
+		return !moved;
 	}
 	
 	//! The hand holding it, in the last frame (0) and in this one (1)

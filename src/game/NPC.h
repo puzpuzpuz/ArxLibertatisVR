@@ -247,6 +247,21 @@ bool IsDeadNPC(const Entity & io);
  */
 [[nodiscard]] bool isNpcStaggered(const Entity & npc);
 
+/*!
+ * Stagger an NPC, unless it was staggered a moment ago (see isNpcStaggered): it plays its hit animation, during which
+ * it stands still (see ARX_NPC_Manage_Anims), as when a script plays it ("forceanim hit")
+ */
+void staggerNpc(Entity & npc);
+
+/*!
+ * Stop the blow of an NPC (VR: it was parried): it does nothing anymore, and the NPC goes back to its guard and is
+ * staggered
+ *
+ * Also if it was staggered a moment ago: it has to strike again first, so this cannot keep it from fighting. Large
+ * creatures only lose the blow.
+ */
+void repelNpc(Entity & npc);
+
 void FaceTarget2(Entity * io);
 void ARX_NPC_Behaviour_Stack(Entity * io);
 void ARX_NPC_Behaviour_UnStack(Entity * io);

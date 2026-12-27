@@ -45,7 +45,6 @@
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 
-#include "animation/Animation.h"
 #include "core/Config.h"
 #include "core/GameTime.h"
 #include "game/Entity.h"
@@ -62,7 +61,6 @@
 #include "physics/Physics.h"
 #include "physics/Ragdoll.h"
 #include "scene/GameSound.h"
-#include "scene/Interactive.h"
 #include "scene/Tiles.h"
 
 #if ARX_HAVE_OPENXR
@@ -681,34 +679,6 @@ void placeParticles(Entity & entity) {
 		p = VRotateZ(p, entity.angle.getRoll());
 		particle.pos = entity.pos + p;
 	}
-}
-
-/*!
- * A heavy item hit an NPC: it plays its hit animation, during which it stands still (see ARX_NPC_Manage_Anims), as
- * when a script plays it ("forceanim hit")
- */
-void staggerNpc(Entity & npc) {
-	
-	if(!(npc.ioflags & IO_NPC) || &npc == entities.player() || IsDeadNPC(npc) || isNpcStaggered(npc)) {
-		return;
-	}
-	
-	ANIM_HANDLE * hit = npc.anims[ANIM_HIT1] ? npc.anims[ANIM_HIT1] : npc.anims[ANIM_HIT_SHORT];
-	AnimLayer & layer0 = npc.animlayer[0];
-	if(!hit || (layer0.cur_anim && layer0.cur_anim == npc.anims[ANIM_DIE])) {
-		return;
-	}
-	
-	if(layer0.cur_anim && layer0.cur_anim != npc.anims[ANIM_HIT1]) {
-		AcquireLastAnim(&npc);
-	}
-	FinishAnim(&npc, layer0.cur_anim);
-	npc.lastmove = Vec3f(0.f);
-	ANIM_Set(layer0, hit);
-	layer0.flags |= EA_FORCEPLAY;
-	CheckSetAnimOutOfTreatZone(&npc, layer0);
-	
-	npc._npcdata->m_staggerTime = g_gameTime.now();
 }
 
 void pushRestingItem(Entity & entity, const Vec3f & velocity);

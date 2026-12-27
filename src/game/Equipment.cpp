@@ -85,6 +85,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "io/resource/ResourcePath.h"
 
 #include "math/Random.h"
+#include "math/Segment.h"
 #include "math/Vector.h"
 
 #include "physics/Collisions.h"
@@ -441,7 +442,7 @@ DamageType getDamageTypeFromWeaponMaterial(std::string_view material) noexcept {
 	}
 }
 
-// VR: the last hit computed was taken by the player's shield
+// VR: the last hit computed was taken by the player's shield, all of it or a part
 static bool g_hitBlockedByShield = false;
 
 #if ARX_HAVE_OPENXR
@@ -524,6 +525,19 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 		return 0.f;
 	}
 	
+	bool riposte = false; // VR: the hit after a parry finds a gap, without the rolls for the armor and a critical hit
+	#if ARX_HAVE_OPENXR
+	if(io_target == entities.player() && !g_bladePassedShield && stopVRBlowWithShield(*io_source, position)) {
+		// Whatever the armor would do
+		g_hitBlockedByShield = true;
+		repelNpc(*io_source);
+		return 0.f;
+	}
+	if(io_source == entities.player() && !IsDeadNPC(*io_target)) {
+		riposte = takeVRRiposte();
+	}
+	#endif
+	
 	float attack, ac, damages;
 	float backstab = 1.f;
 	
@@ -535,7 +549,7 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 		
 		attack = player.m_miscFull.damages;
 		
-		if(Random::getf(0.f, 100.f) <= player.m_miscFull.criticalHit
+		if((riposte || Random::getf(0.f, 100.f) <= player.m_miscFull.criticalHit)
 		   && SendIOScriptEvent(io_source, io_source, SM_CRITICAL) != REFUSE) {
 			critical = true;
 		}
@@ -615,10 +629,10 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 		pos = *position; // Not at the feet: in the headset one hears where a hit comes from
 	}
 	#endif
-	float power = std::min(1.f, dmgs * 0.05f) * 0.1f + 0.9f;
+	float power = riposte ? 1.f : std::min(1.f, dmgs * 0.05f) * 0.1f + 0.9f;
 	
 	float chance = 100.f - (ac - attack);
-	const bool missed = Random::getf(0.f, 100.f) > chance;
+	const bool missed = !riposte && Random::getf(0.f, 100.f) > chance;
 	#if ARX_HAVE_OPENXR
 	if(missed && io_source == entities.player()) {
 		logVRHit(*io_target, ratioaim, 0.f);
@@ -628,7 +642,7 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 			return 0.f;
 		}
 	}
-	if(missed && io_target == entities.player() && g_bladeHitShield && deflectVRShieldHit(*io_source)) {
+	if(missed && io_target == entities.player() && g_bladeHitShield && deflectVRShieldHit(*io_source, position)) {
 		g_hitBlockedByShield = true;
 		return 0.f;
 	}
@@ -642,8 +656,11 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 
 	bool blocked = false;
 	#if ARX_HAVE_OPENXR
-	// VR: a shield held up towards the attacker blocks part of the hit (optional)
-	blocked = io_target == entities.player() && !g_bladePassedShield && blockVRShieldHit(*io_source, dmgs);
+	if(io_target == entities.player()) {
+		dmgs = getVRGuardedDamage(*io_source, dmgs);
+		// VR: a shield held up towards the attacker blocks part of the hit (optional)
+		blocked = !g_bladePassedShield && blockVRShieldHit(*io_source, dmgs, position);
+	}
 	g_hitBlockedByShield = blocked;
 	if(!blocked)
 	#endif
@@ -709,53 +726,6 @@ static float ARX_EQUIPMENT_GetSpecialValue(Entity * io, long val) {
 }
 
 namespace {
-
-/*!
- * Closest points of the segments p1-q1 and p2-q2 (Ericson, Real-Time Collision Detection 5.1.9)
- *
- * \param s  The fraction of p1-q1 at its closest point
- * \param c2 The closest point of p2-q2
- * \return The squared distance
- */
-float closestSegmentSegment(const Vec3f & p1, const Vec3f & q1, const Vec3f & p2, const Vec3f & q2, float & s,
-                            Vec3f & c2) {
-
-	const float Epsilon = 1e-6f;
-	Vec3f d1 = q1 - p1;
-	Vec3f d2 = q2 - p2;
-	Vec3f r = p1 - p2;
-	float a = glm::dot(d1, d1);
-	float e = glm::dot(d2, d2);
-	float f = glm::dot(d2, r);
-	float t = 0.f;
-	s = 0.f;
-	if(a <= Epsilon && e <= Epsilon) {
-		c2 = p2;
-		return arx::distance2(p1, p2);
-	}
-	if(a <= Epsilon) {
-		t = glm::clamp(f / e, 0.f, 1.f);
-	} else {
-		float c = glm::dot(d1, r);
-		if(e <= Epsilon) {
-			s = glm::clamp(-c / a, 0.f, 1.f);
-		} else {
-			float bb = glm::dot(d1, d2);
-			float denominator = a * e - bb * bb;
-			s = (denominator != 0.f) ? glm::clamp((bb * f - c * e) / denominator, 0.f, 1.f) : 0.f;
-			t = (bb * s + f) / e;
-			if(t < 0.f) {
-				t = 0.f;
-				s = glm::clamp(-c / a, 0.f, 1.f);
-			} else if(t > 1.f) {
-				t = 1.f;
-				s = glm::clamp((bb - c) / a, 0.f, 1.f);
-			}
-		}
-	}
-	c2 = p2 + d2 * t;
-	return arx::distance2(p1 + d1 * s, c2);
-}
 
 //! The point of the triangle abc closest to p (Ericson, Real-Time Collision Detection 5.1.5)
 Vec3f closestPointTriangle(const Vec3f & p, const Vec3f & a, const Vec3f & b, const Vec3f & c) {
@@ -1328,7 +1298,7 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 								}
 							}
 
-							if(paralyse > 0.f && !glanced) {
+							if(paralyse > 0.f && !glanced && !(shieldHit && dmgs <= 0.f)) {
 								GameDuration ptime = std::chrono::duration<float, std::milli>(std::min(dmgs * 1000.f, paralyse));
 								ARX_SPELLS_Launch(SPELL_PARALYSE,
 								                  *io_weapon,
@@ -1394,6 +1364,13 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						} else if(glanced) {
 							nb = 10;
 						}
+						
+						#if ARX_HAVE_OPENXR
+						// The shield has its own sparks, which show how well it was timed
+						if(enemyBlade && (shieldHit || ((flags & 1) && bladeHitShield))) {
+							nb = 0;
+						}
+						#endif
 
 						ParticleSparkSpawnContinous(pos, nb);
 						spawnAudibleSound(pos, *io_source);

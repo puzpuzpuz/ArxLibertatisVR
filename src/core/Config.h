@@ -339,8 +339,8 @@ public:
 		bool shieldBlock;
 
 		/*!
-		 * Enemy weapons hit where their blade is, enemies turn slowly during a blow, and hits that the armor turns aside
-		 * feel like that (VRCombat). Off: like in the original game
+		 * Enemy weapons hit where their blade is, enemies turn slowly during a blow, hits that the armor turns aside
+		 * feel like that, and blows can be parried (VRCombat). Off: like in the original game
 		 */
 		bool modernMelee;
 

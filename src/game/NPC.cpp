@@ -1295,6 +1295,96 @@ bool isNpcStaggered(const Entity & npc) {
 	return elapsed >= 0 && elapsed < StaggerCooldown;
 }
 
+//! \return false if the NPC has no hit animation, or if it is dead
+static bool playStagger(Entity & npc) {
+	
+	if(!(npc.ioflags & IO_NPC) || &npc == entities.player() || IsDeadNPC(npc)) {
+		return false;
+	}
+	
+	ANIM_HANDLE * hit = npc.anims[ANIM_HIT1] ? npc.anims[ANIM_HIT1] : npc.anims[ANIM_HIT_SHORT];
+	AnimLayer & layer0 = npc.animlayer[0];
+	if(!hit || (layer0.cur_anim && layer0.cur_anim == npc.anims[ANIM_DIE])) {
+		return false;
+	}
+	
+	if(layer0.cur_anim && layer0.cur_anim != npc.anims[ANIM_HIT1]) {
+		AcquireLastAnim(&npc);
+	}
+	FinishAnim(&npc, layer0.cur_anim);
+	npc.lastmove = Vec3f(0.f);
+	ANIM_Set(layer0, hit);
+	layer0.flags |= EA_FORCEPLAY;
+	CheckSetAnimOutOfTreatZone(&npc, layer0);
+	
+	npc._npcdata->m_staggerTime = g_gameTime.now();
+	
+	return true;
+}
+
+void staggerNpc(Entity & npc) {
+	if(!isNpcStaggered(npc)) {
+		playStagger(npc);
+	}
+}
+
+//! Creatures that are too large to reel back from a parry, or that must not be interrupted (at the end of the game)
+static bool isLargeNpc(const Entity & npc) {
+	const std::string & name = npc.className();
+	return name == "troll_base" || name == "golem" || name == "demon" || name == "dragon_ice" || name == "worm_big"
+	       || boost::starts_with(name, "akbaa_");
+}
+
+/*!
+ * End the blow of an NPC, also while it winds up: back to the guard, from which the next one starts
+ *
+ * The strike animations are on another layer than the hit animations: a staggered NPC goes on with its blow after that.
+ */
+static void cancelStrike(Entity & npc) {
+	
+	// The same animations can be used with and without weapons, so the weapon decides where to go back to
+	const ItemType weapon = npc._npcdata->weapontype;
+	AnimationNumber first = ANIM_BARE_STRIKE_LEFT_START;
+	AnimationNumber guard = ANIM_BARE_WAIT;
+	if(weapon & OBJECT_TYPE_1H) {
+		first = ANIM_1H_STRIKE_LEFT_START;
+		guard = ANIM_1H_WAIT;
+	} else if(weapon & OBJECT_TYPE_2H) {
+		first = ANIM_2H_STRIKE_LEFT_START;
+		guard = ANIM_2H_WAIT;
+	} else if(weapon & OBJECT_TYPE_DAGGER) {
+		first = ANIM_DAGGER_STRIKE_LEFT_START;
+		guard = ANIM_DAGGER_WAIT;
+	}
+	
+	for(int i = 0; i < 12; i++) { // Left, right, top and bottom, each with a start, a cycle and a strike
+		if(isCurrentAnimation(&npc, 1, AnimationNumber(first + i))) {
+			if(npc.anims[guard]) {
+				changeAnimation(&npc, 1, guard, EA_LOOP);
+			} else {
+				stopAnimation(&npc, 1);
+			}
+			npc.ioflags &= ~IO_HIT; // Otherwise its next blow would do nothing
+			return;
+		}
+	}
+	
+}
+
+void repelNpc(Entity & npc) {
+	
+	if(!(npc.ioflags & IO_NPC) || &npc == entities.player() || IsDeadNPC(npc)) {
+		return;
+	}
+	
+	cancelStrike(npc);
+	
+	if(!isLargeNpc(npc)) {
+		playStagger(npc);
+	}
+	
+}
+
 //! Checks if Player is currently striking.
 static bool IsPlayerStriking() {
 	
@@ -1757,7 +1847,9 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 					AnimationDuration animtime = layer1.cur_anim->anims[0]->anim_time;
 					if(ctime > animtime * STRIKE_MUL && ctime <= animtime * STRIKE_MUL2) {
 						CheckHit(io, 1.f);
-						io->ioflags |= IO_HIT;
+						if(isCurrentAnimation(io, 1, strike)) { // Not if the blow was stopped, see repelNpc
+							io->ioflags |= IO_HIT;
+						}
 					}
 				}
 				
@@ -1866,7 +1958,14 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 						   && ctime <= animtime * STRIKE_MUL2
 						) {
 							if(!(io->ioflags & IO_HIT)) {
-								if(ARX_EQUIPMENT_Strike_Check(io, io->_npcdata->weapon, 1, 0, io->targetinfo)) {
+								#if ARX_HAVE_OPENXR
+								if(io->targetinfo == EntityHandle_Player && parryVRBlow(*io, *io->_npcdata->weapon)) {
+									repelNpc(*io);
+									break;
+								}
+								#endif
+								if(ARX_EQUIPMENT_Strike_Check(io, io->_npcdata->weapon, 1, 0, io->targetinfo)
+								   && isCurrentAnimation(io, 1, strike)) { // Not if the blow was stopped, see repelNpc
 									io->ioflags |= IO_HIT;
 								}
 							} else {
