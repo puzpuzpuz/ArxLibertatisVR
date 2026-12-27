@@ -82,6 +82,9 @@ public:
 	//! \return true if a blow that the weapon meets now is parried
 	[[nodiscard]] bool isTimed() const { return m_ready && m_time <= Window; }
 	
+	//! \return true while the arm is still moving the weapon
+	[[nodiscard]] bool isMoving() const { return m_moving; }
+	
 	//! \return how long ago the last movement started (s)
 	[[nodiscard]] float getTime() const { return m_time; }
 	

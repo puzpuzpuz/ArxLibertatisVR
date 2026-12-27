@@ -203,6 +203,59 @@ void testSpentMovement(int hz) {
 		}
 	}
 	
+	// Slow parry (< SwingStartSpeed) that meets the blade while slowing down, followed immediately by a riposte
+	for(float angle : { 0.f, 45.f, 90.f }) {
+		const float dt = 1.f / float(hz);
+		vr::Swing swing;
+		vr::ParryTiming timing;
+		glm::vec3 tip(0.f);
+		const auto step = [&](const glm::vec3 & next) {
+			const glm::vec3 motion = next - tip;
+			tip = next;
+			vr::updateSwing(swing, tip, dt);
+			timing.update(dt, swing.speed);
+			return motion;
+		};
+		// Accelerate to ~1.3 m/s (< SwingStartSpeed), then slow to ~0.7 m/s (>= MovementEndSpeed)
+		const int frames = int(std::lround(0.24f * float(hz)));
+		bool parried = false;
+		for(int frame = 1; frame <= frames; frame++) {
+			const float part = float(frame) / float(frames);
+			const float speed = 1.3f * std::sin(Pi * (0.15f + 0.7f * part));
+			const glm::vec3 motion = step(tip + glm::vec3(speed * dt, 0.f, 0.f));
+			if(part > 0.75f && !parried && timing.isTimed() && swing.speed >= vr::MovementEndSpeed) {
+				check(!swing.active, "the slow parry must stay below SwingStartSpeed");
+				check(swing.parry(motion), "parrying while still moving must start the spent movement");
+				timing.spend();
+				parried = true;
+			}
+		}
+		check(parried, "a slow parry must parry while slowing down");
+		// Immediately accelerate into a riposte without resting below MovementEndSpeed
+		const float a = glm::radians(angle);
+		const glm::vec3 dir(std::cos(a), std::sin(a), 0.f);
+		int strikes = 0;
+		const int riposteFrames = int(std::lround(0.25f * float(hz)));
+		for(int frame = 1; frame <= riposteFrames; frame++) {
+			const float speed = 0.7f + 5.f * float(frame) / float(riposteFrames);
+			step(tip + dir * (speed * dt));
+			strikes += (swing.active && !swing.hit) ? 1 : 0;
+		}
+		check(strikes > 0, "a riposte right after a slow parry must hit");
+	}
+	
+	// Arm at rest after a parry while stepping (room speed >= MovementEndSpeed): isMoving() is false
+	{
+		const float dt = 1.f / float(hz);
+		vr::ParryTiming timing;
+		for(int frame = 0; frame < int(std::lround(0.1f * float(hz))); frame++) {
+			timing.update(dt, 1.5f);
+		}
+		check(timing.isTimed() && timing.isMoving(), "timing must report moving during a parry");
+		timing.update(dt, 0.f);
+		check(timing.isTimed() && !timing.isMoving(), "timing must report stopped once the arm rests");
+	}
+	
 	// But one long sweep does not both parry and hit
 	for(float radius : { 0.5f, 1.f, 1.3f }) {
 		for(float angle : { 60.f, 90.f, 120.f, 160.f }) {

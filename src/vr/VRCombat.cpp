@@ -373,13 +373,14 @@ float updateArmSpeed(VRHand hand, const Vec3f & tip, float dt) {
 	const VRHand other = (hand == VRHandLeft) ? VRHandRight : VRHandLeft;
 	const VRHandState & otherState = g_vr->getInput().getHand(other);
 	
+	float offset = 0.f;
 	vr::ArmSpeed::Pose pose;
 	pose.tip = tip;
 	pose.neck = vr::BodyTracking::neck(user);
 	pose.heading = vr::BodyTracking::headHeading(user);
 	pose.headTurn = vr::getHeadTurn(getFacing(head));
 	pose.otherHand = otherState.grip.position;
-	pose.otherHandFree = otherState.grip.valid && !isVRHandOnWeaponHandle(other);
+	pose.otherHandFree = otherState.grip.valid && !getVRWeaponHandleOffset(other, offset);
 	return g_armSpeed.update(dt, pose);
 }
 
@@ -421,7 +422,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	} else if(dt > 0.f) {
 		g_strikeWindow.add(dt, glm::length(motion), swing.speed);
 	}
-	if(!swing.active) {
+	if(!swing.active || swing.parried) {
 		return;
 	}
 	if(!swing.armed) {
@@ -1462,7 +1463,7 @@ void showClash(const Entity & attacker, std::string_view material, const Vec3f &
 void wearByStoppedBlow(Entity & item, const Entity & attacker) {
 	const float AverageDamage = 0.75f; // Of the random part, see ARX_EQUIPMENT_ComputeDamages
 	const float damage = attacker._npcdata->damages * AverageDamage;
-	ARX_DAMAGES_DurabilityCheck(&item, std::min(damage * 0.05f, 1.f));
+	ARX_DAMAGES_DurabilityCheck(&item, glm::clamp(damage * 0.05f, 0.f, 1.f));
 }
 
 //! The blow of an enemy was stopped in time: the next hit can be the strongest one at once, and is a critical one
@@ -1475,7 +1476,10 @@ void showShieldClash(const Entity & attacker, const Entity & shield, const Vec3f
 	
 	// The blow can also have reached the body behind it, or come without a weapon: then at the middle of the shield
 	const float MaxDistance = 40.f; // cm
-	Vec3f at = getMiddle(*shield.obj);
+	Vec3f at;
+	if(!getVRShieldCenter(at)) {
+		at = getMiddle(*shield.obj);
+	}
 	if(position && getWeaponOf(attacker) && closerThan(*position, at, MaxDistance)) {
 		at = *position;
 	}
@@ -1522,8 +1526,10 @@ bool parryVRBlow(const Entity & enemy, const Entity & weapon) {
 	logVREnemyBlow(enemy, "was parried", g_parryTiming.getTime());
 	
 	// This swing is spent, but coming back from the parry is the next one
+	const bool moving = g_parryTiming.isMoving();
 	g_parryTiming.spend();
-	if(g_swings[getVRWeaponHand()].parry(g_tipMotion)) {
+	Swing & swing = g_swings[getVRWeaponHand()];
+	if((swing.active || moving) && swing.parry(g_tipMotion)) {
 		g_struck.clear();
 		g_strikeWindow.clear();
 	}
@@ -1535,7 +1541,7 @@ bool parryVRBlow(const Entity & enemy, const Entity & weapon) {
 
 void guardVRHit(const Entity & attacker, float & damage) {
 	
-	if(!isVRModernMelee() || !getWeaponOf(attacker) || !getAttacker(attacker).guarded) {
+	if(damage <= 0.f || !isVRModernMelee() || !getWeaponOf(attacker) || !getAttacker(attacker).guarded) {
 		return;
 	}
 	

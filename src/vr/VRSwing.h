@@ -76,6 +76,7 @@ struct Swing {
 	bool armed = false; // Weapons: the backswing was big enough to strike (see StrikeWindow)
 	bool parried = false; // Weapons: it parried a blow, see parry()
 	float lowSpeed = 0.f; // Weapons: the slowest since it parried and since the peak
+	float movePeak = 0.f; // Weapons: the fastest of a movement below SwingStartSpeed (before active)
 	float slowTime = 0.f;
 	float peakSpeed = 0.f; // Of the current swing
 	float distance = 0.f;  // Travelled in the current swing
@@ -101,6 +102,7 @@ struct Swing {
 		hard = false;
 		armed = false;
 		parried = false;
+		movePeak = 0.f;
 		slowTime = 0.f;
 		peakSpeed = speed;
 		distance = step;
@@ -123,7 +125,9 @@ struct Swing {
 			if(speed < MovementEndSpeed) {
 				return false; // It is over
 			}
+			const float peak = std::max(speed, movePeak);
 			start(glm::length(motion));
+			peakSpeed = peak;
 		}
 		strike(motion);
 		parried = true;
@@ -162,6 +166,7 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 			swing.start(step);
 			return true;
 		}
+		swing.movePeak = (swing.speed < MovementEndSpeed) ? 0.f : std::max(swing.movePeak, swing.speed);
 		return false;
 	}
 	
