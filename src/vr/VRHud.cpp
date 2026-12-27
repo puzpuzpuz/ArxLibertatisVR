@@ -197,6 +197,7 @@ VRHudAreas getVRHudAreas() {
 		areas.gauges = toIconArea(g_hudRoot.healthGaugeArea() | g_hudRoot.manaGaugeArea());
 		areas.equipment = toIconArea(g_hudRoot.damagedEquipmentIconArea());
 	}
+	areas.strength = toIconArea(g_hudRoot.strengthArea());
 	areas.stealth = toIconArea(g_hudRoot.stealthArea());
 	areas.changeLevel = toIconArea(g_hudRoot.changeLevelArea());
 	// The runes being drawn were seen in the mini map panel while it was at the top right (next to them)

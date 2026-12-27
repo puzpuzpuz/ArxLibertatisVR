@@ -105,6 +105,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "scene/Tiles.h"
 
 #if ARX_HAVE_OPENXR
+#include "vr/VRCombat.h"
 #include "vr/VRControls.h"
 #endif
 
@@ -1750,6 +1751,17 @@ void EERIEDrawAnimQuatRender(EERIE_3DOBJ * eobj, const Vec3f & pos, Entity * io,
 	
 	bool isFightingNpc = io && (io->ioflags & IO_NPC) && (io->_npcdata->behavior & BEHAVIOUR_FIGHT)
 	                     && closerThan(io->pos, player.pos, 240.f);
+	#if ARX_HAVE_OPENXR
+	/*
+	 * Drawing an NPC also moves its weapon, which hits the player where its blade is, also from outside of the view.
+	 * From the eyes of the player to the feet of the NPC, 240 cm are only 169 cm on flat ground (less if it stands
+	 * lower): enemies strike from farther away than that. They measure it from the feet, see STRIKE_DISTANCE.
+	 */
+	if(!isFightingNpc && io && (io->ioflags & IO_NPC) && (io->_npcdata->behavior & BEHAVIOUR_FIGHT)
+	   && isVRModernMelee()) {
+		isFightingNpc = closerThan(io->pos, player.basePosition(), 240.f);
+	}
+	#endif
 	if(!isFightingNpc && ARX_SCENE_PORTAL_ClipIO(io, pos)) {
 		return;
 	}

@@ -2002,7 +2002,8 @@ void VRSystem::drawWristIconBackings() {
 	 * alpha).
 	 */
 	VRHudAreas areas = getVRHudAreas();
-	const Rect * icons[] = { &areas.gauges, &areas.equipment, &areas.stealth, &areas.levelUp, &areas.changeLevel };
+	const Rect * icons[] = { &areas.gauges, &areas.equipment, &areas.strength, &areas.stealth, &areas.levelUp,
+	                         &areas.changeLevel };
 
 	m_graphics->setPremultipliedAlphaOutput(false); // The blending below applies to all channels
 	GRenderer->ResetTexture(0);
@@ -2830,20 +2831,29 @@ void VRSystem::captureHeldPanel(bool book) {
 
 void VRSystem::updateViewIconPanels(const VRHudAreas & areas) {
 
-	// The stealth icon in the lower left of the view, following the head (user request)
-	if(areas.stealth.empty()) {
-		return;
-	}
-
-	const Vec3f Offset(-0.38f, -0.32f, -1.f); // m in the view: left, down and ahead
-	const float Width = 0.05f; // m
+	// The stealth icon in the lower left of the view, following the head (user request), and the strength gauge in the
+	// lower middle, where the game has it
+	struct Icon {
+		const Rect & area;
+		Vec3f offset; // m in the view: right, up and back
+		float width;  // m
+	};
+	const Icon icons[] = {
+		{ areas.stealth, Vec3f(-0.38f, -0.32f, -1.f), 0.05f },
+		{ areas.strength, Vec3f(0.f, -0.36f, -1.f), 0.08f },
+	};
 
 	const XrPosef & left = m_views[0].pose;
 	const XrPosef & right = m_views[1].pose;
 	Vec3f head = (Vec3f(left.position.x, left.position.y, left.position.z)
 	              + Vec3f(right.position.x, right.position.y, right.position.z)) * 0.5f;
 	glm::quat orientation(left.orientation.w, left.orientation.x, left.orientation.y, left.orientation.z);
-	addUIPanel(areas.stealth, Width / float(areas.stealth.width()), head + orientation * Offset, orientation, false);
+	for(const Icon & icon : icons) {
+		if(!icon.area.empty()) {
+			const float scale = icon.width / float(icon.area.width());
+			addUIPanel(icon.area, scale, head + orientation * icon.offset, orientation, false);
+		}
+	}
 
 }
 

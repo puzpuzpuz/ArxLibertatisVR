@@ -30,11 +30,13 @@
 #include "animation/AnimationRender.h"
 #include "core/Config.h"
 #include "core/Core.h"
+#include "core/GameTime.h"
 #include "game/Damage.h"
 #include "game/Entity.h"
 #include "game/EntityManager.h"
 #include "game/Equipment.h"
 #include "game/Inventory.h"
+#include "game/NPC.h"
 #include "game/Player.h"
 #include "game/npc/Dismemberment.h"
 #include "graphics/GraphicsTypes.h"
@@ -74,6 +76,7 @@ vr::StrikeWindow g_strikeWindow;
 vr::PullBack g_pullBack;
 vr::StrikeRecovery g_recovery;
 std::vector<EntityHandle> g_struck; // What the current swing of the weapon hit, each target only once
+std::vector<std::pair<EntityHandle, vr::EnemyBlade>> g_enemyBlades; // Of the enemies that strike at the player
 vr::NoticedStrike g_noticedStrike;  // What the enemies see of the strikes
 bool g_striking = false;            // The player strikes in this frame, with either hand
 XrTime g_poseTime = 0; // Of the controller poses in the last frame
@@ -240,39 +243,69 @@ void startStrike(Entity & io, WeaponType type, VRHand hand) {
 	g_vr->getInput().vibrate(hand, 0.1f, 0.02f);
 }
 
-//! A strike lands: heavy hits shout and shake harder
-void landStrike(Entity & io, VRHand hand) {
+/*!
+ * A strike lands: heavy hits shout and shake harder
+ *
+ * \param glanced The armor turned it aside (see g_vrStrikeGlanced): only a dull tick, so that it feels like no real hit
+ */
+void landStrike(Entity & io, VRHand hand, bool glanced) {
+	if(glanced) {
+		g_vr->getInput().vibrate(hand, 0.3f, 0.04f);
+		return;
+	}
 	strikeSpeak(io);
 	float strength = player.m_strikeAimRatio;
 	g_vr->getInput().vibrate(hand, 0.5f + 0.5f * strength, 0.08f + 0.1f * strength);
 }
 
-void updateBladeSweep(const Entity & weapon) {
+/*!
+ * A weapon in a hand as a line in the world, where it was drawn: from the grip to the point farthest from it
+ *
+ * \return false if the weapon has no place for the hand
+ */
+bool getWeaponLine(const Entity & weapon, Vec3f & base, Vec3f & tip) {
 	
 	const EERIE_3DOBJ & obj = *weapon.obj;
 	VertexId attach = obj.fastaccess.primary_attach;
 	if(!attach || size_t(attach) >= obj.vertexlist.size()
 	   || obj.vertexWorldPositions.size() != obj.vertexlist.size()) {
-		g_bladeSweep = BladeSweep();
-		return;
+		return false;
 	}
 	
-	VertexId tip = attach;
+	VertexId farthest = attach;
 	float reach = 0.f;
 	for(VertexId vertex : obj.vertexlist.handles()) {
 		float distance = arx::distance2(obj.vertexlist[vertex].v, obj.vertexlist[attach].v);
 		if(distance > reach) {
 			reach = distance;
-			tip = vertex;
+			farthest = vertex;
 		}
+	}
+	
+	base = obj.vertexWorldPositions[attach].v;
+	tip = obj.vertexWorldPositions[farthest].v;
+	return true;
+}
+
+void updateBladeSweep(const Entity & weapon) {
+	
+	Vec3f base, tip;
+	if(!getWeaponLine(weapon, base, tip)) {
+		g_bladeSweep = BladeSweep();
+		return;
 	}
 	
 	g_bladeSweep.previous = g_bladeSweep.current;
 	g_bladeSweep.base[0] = g_bladeSweep.base[1];
 	g_bladeSweep.tip[0] = g_bladeSweep.tip[1];
-	g_bladeSweep.base[1] = obj.vertexWorldPositions[attach].v;
-	g_bladeSweep.tip[1] = obj.vertexWorldPositions[tip].v;
+	g_bladeSweep.base[1] = base;
+	g_bladeSweep.tip[1] = tip;
 	g_bladeSweep.current = true;
+}
+
+//! \return the part of its strike ratio that a hit takes from the strength
+float getStrikeCost(bool glanced) {
+	return glanced ? vr::StrikeRecovery::GlanceCost : 1.f;
 }
 
 void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) {
@@ -335,13 +368,14 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::getStrikeRatio(swing, vr::getWeaponSwingScale(reach)));
 	// Damage once per swing, then only the effects (sparks, blood) like the game
 	const size_t struckBefore = g_struck.size();
+	g_vrStrikeGlanced = false;
 	const bool hit = ARX_EQUIPMENT_Strike_Check(&io, &weapon, player.m_strikeAimRatio, swing.hit ? 1 : 0, EntityHandle(),
 	                                            &g_struck);
 	if(hit && !swing.hit) {
 		swing.strike(motion);
 		g_pullBack.strike(motion);
-		g_recovery.strike(player.m_strikeAimRatio, getWeaponStrikeTime());
-		landStrike(io, hand);
+		g_recovery.strike(player.m_strikeAimRatio * getStrikeCost(g_vrStrikeGlanced), getWeaponStrikeTime());
+		landStrike(io, hand, g_vrStrikeGlanced);
 	} else if(g_struck.size() > struckBefore) {
 		swing.touch(motion); // An object: this swing can still hit an enemy, but slashing back is the next one
 	}
@@ -363,6 +397,7 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 	player.m_strikeAimRatio = std::min(vr::getStrikeRatio(swing, vr::FistSwing), ratio);
 	float damage = (player.m_miscFull.damages + 1.f) * player.m_strikeAimRatio;
 	bool hit = false;
+	g_vrStrikeGlanced = false;
 	g_playerPunching = true; // Smashes limbs like a blunt weapon (see ARX_NPC_TryToCutSomething)
 	if(entities.get(player.equiped[EQUIP_SLOT_WEAPON])) {
 		// The weapon is in its sheath: punch without its damage bonus (the game's punches use the full attack)
@@ -393,12 +428,14 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 	}
 
 	swing.hit = true;
-	g_recovery.strike(ratio, vr::StrikeRecovery::PunchTime);
-	ParticleSparkSpawnContinous(position, unsigned(damage), Color3f(0.45f, 0.1f, 0.f).toRGB());
-	if(target) {
-		ARX_SOUND_PlayCollision(target->material, material, 1.f, 1.f, position, nullptr);
+	g_recovery.strike(ratio * getStrikeCost(g_vrStrikeGlanced), vr::StrikeRecovery::PunchTime);
+	if(!g_vrStrikeGlanced) {
+		ParticleSparkSpawnContinous(position, unsigned(damage), Color3f(0.45f, 0.1f, 0.f).toRGB());
+		if(target) {
+			ARX_SOUND_PlayCollision(target->material, material, 1.f, 1.f, position, nullptr);
+		}
 	}
-	landStrike(io, hand);
+	landStrike(io, hand, g_vrStrikeGlanced);
 	return true;
 }
 
@@ -1014,6 +1051,7 @@ void resetVRCombatLevelState() {
 	g_archery = Archery();
 	g_recovery.reset();
 	g_struck.clear();
+	g_enemyBlades.clear();
 	g_noticedStrike = vr::NoticedStrike();
 	g_weaponWasDrawn = false;
 	g_drawnWeapon = EntityHandle();
@@ -1072,6 +1110,10 @@ bool isVRMeleeActive() {
 	return isVRMotionControlled() && g_vr;
 }
 
+bool isVRModernMelee() {
+	return config.vr.modernMelee && isVRMeleeActive();
+}
+
 bool isVRStrikeNoticed() {
 	return isVRMeleeActive() && g_noticedStrike.isNoticed();
 }
@@ -1088,6 +1130,81 @@ void logVRHit(const Entity & target, float ratio, float damage) {
 	        << target._npcdata->lifePool.current << " life";
 }
 
+void logVREnemyBlow(const Entity & enemy, std::string_view result) {
+	
+	if(!isVRModernMelee()) {
+		return;
+	}
+	
+	LogInfo << "VR blow: " << enemy.idString() << " " << result << ", "
+	        << glm::distance(getXZ(enemy.pos), getXZ(player.pos)) << " cm away";
+}
+
+bool getVREnemyBladeSweep(const Entity & enemy, const Entity & weapon, Vec3f (&base)[2], Vec3f (&tip)[2]) {
+	
+	Vec3f currentBase, currentTip;
+	if(!weapon.obj || !getWeaponLine(weapon, currentBase, currentTip)) {
+		return false;
+	}
+	
+	const EntityHandle handle = enemy.index();
+	auto blade = std::find_if(g_enemyBlades.begin(), g_enemyBlades.end(), [&](const auto & entry) {
+		return entry.first == handle;
+	});
+	if(blade == g_enemyBlades.end()) {
+		blade = g_enemyBlades.emplace(g_enemyBlades.end(), handle, vr::EnemyBlade());
+	}
+	
+	blade->second.update(double(toUs(g_gameTime.now())) * 0.000001, currentBase, currentTip);
+	for(size_t frame = 0; frame < 2; frame++) {
+		base[frame] = blade->second.base(frame);
+		tip[frame] = blade->second.tip(frame);
+	}
+	return true;
+}
+
+float getVRWeaponLength(const Entity & weapon) {
+	return weapon.obj ? getReach(*weapon.obj) * std::abs(weapon.scale) : 0.f;
+}
+
+void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices) {
+	
+	if(!g_weaponWasDrawn) {
+		return; // Bare hands are not in the way of a blade
+	}
+	
+	const VRHand weaponHand = getVRWeaponHand();
+	markVRArmVertices(*io.obj, weaponHand, vertices);
+	const VRHand otherHand = (weaponHand == VRHandLeft) ? VRHandRight : VRHandLeft;
+	float offset = 0.f;
+	if(getVRWeaponHandleOffset(otherHand, offset)) {
+		markVRArmVertices(*io.obj, otherHand, vertices);
+	}
+}
+
+bool getVRHeadLine(const Entity & io, Vec3f & eyes, Vec3f & neck) {
+	
+	glm::mat3x3 rotation;
+	if(!isVRPlayerView() || !io.obj || !getVRHeadPose(eyes, rotation)) {
+		return false;
+	}
+	
+	const VertexGroupId group = EERIE_OBJECT_GetGroup(io.obj, "neck");
+	if(!group) {
+		return false;
+	}
+	const VertexId origin = io.obj->grouplist[group].origin;
+	if(size_t(origin) >= io.obj->vertexWorldPositions.size()) {
+		return false;
+	}
+	neck = io.obj->vertexWorldPositions[origin].v;
+	return true;
+}
+
+float getVRStrength() {
+	return g_recovery.getStrength();
+}
+
 bool getVRBladeSweep(Vec3f (&base)[2], Vec3f (&tip)[2]) {
 	
 	if(!isVRMeleeActive() || !g_bladeSweep.current) {
@@ -1101,47 +1218,61 @@ bool getVRBladeSweep(Vec3f (&base)[2], Vec3f (&tip)[2]) {
 	return true;
 }
 
-bool blockVRShieldHit(const Entity & attacker, float & damage) {
+namespace {
 
-	/*
-	 * Physical shield block (user request, [vr] shield_block): the game's shield only adds to the armor class. A
-	 * shield held up towards the attacker blocks a share of a melee hit that lands, 40% + 0.5% per point of Defense,
-	 * at most 90%: more than the passive shield, as the shield has to be raised in time and hits from the side or
-	 * behind are not blocked.
-	 */
+//! The middle of an object as drawn, in the world
+Vec3f getMiddle(const EERIE_3DOBJ & obj) {
+	Vec3f center(0.f);
+	for(const EERIE_VERTEX & vertex : obj.vertexWorldPositions) {
+		center += vertex.v;
+	}
+	return center / float(obj.vertexWorldPositions.size());
+}
+
+//! Sound and haptic pulse of an attacker's blow on the raised shield
+void playShieldImpact(const Entity & shield, const Entity & attacker, float pulseStrength) {
+	Material weapon = MATERIAL_FLESH; // Claws and fists
+	if(attacker.ioflags & IO_NPC) {
+		if(const Entity * weaponEntity = attacker._npcdata->weapon) {
+			weapon = weaponEntity->material;
+		}
+	}
+	ARX_SOUND_PlayCollision(shield.material, weapon, 1.f, 1.f, getMiddle(*shield.obj), nullptr);
+	g_vr->getInput().vibrate(getVRShieldHand(), pulseStrength, 0.15f);
+}
+
+} // anonymous namespace
+
+Entity * getVRRaisedShield(const Entity & attacker) {
+
 	const float MaxAngle = glm::radians(60.f); // Between the shield and the attacker, seen from the eyes
 	const float AboveEyes = 25.f; // cm: the top of the head
 	const float BelowEyes = 70.f; // cm: the stomach
 	const float MinFacing = 0.5f; // Cosine between the face of the shield and the direction to the attacker
 
-	if(!config.vr.shieldBlock || !isVRMotionControlled() || !isVRPlayerView() || damage <= 0.f) {
-		return false;
+	if(!config.vr.shieldBlock || !isVRMotionControlled() || !isVRPlayerView()) {
+		return nullptr;
 	}
 	Entity * shield = entities.get(player.equiped[EQUIP_SLOT_SHIELD]);
 	if(!shield || !shield->obj || shield->obj->vertexWorldPositions.empty()
 	   || shield->obj->vertexWorldPositions.size() != shield->obj->vertexlist.size()) {
-		return false;
+		return nullptr;
 	}
 	// The shield is attached to the forearm of the model, which the controller in that hand moves
-	const VRHand hand = getVRShieldHand();
 	Vec3f elbow, wrist, eyes;
 	glm::mat3x3 head;
-	if(!getVRForearm(hand, elbow, wrist) || !getVRHeadPose(eyes, head)) {
-		return false;
+	if(!getVRForearm(getVRShieldHand(), elbow, wrist) || !getVRHeadPose(eyes, head)) {
+		return nullptr;
 	}
 
 	// Its middle as drawn, and its face: away from the forearm it is strapped to
-	Vec3f center(0.f);
-	for(const EERIE_VERTEX & vertex : shield->obj->vertexWorldPositions) {
-		center += vertex.v;
-	}
-	center /= float(shield->obj->vertexWorldPositions.size());
+	const Vec3f center = getMiddle(*shield->obj);
 	Vec3f arm = wrist - elbow;
 	float armLength2 = glm::dot(arm, arm);
 	float along = (armLength2 > 1.f) ? glm::clamp(glm::dot(center - elbow, arm) / armLength2, 0.f, 1.f) : 0.f;
 	Vec3f face = center - (elbow + arm * along);
 	if(glm::length(face) < 1.f) {
-		return false;
+		return nullptr;
 	}
 	face = glm::normalize(face);
 
@@ -1150,15 +1281,31 @@ bool blockVRShieldHit(const Entity & attacker, float & damage) {
 	Vec2f toAttacker(target.x - eyes.x, target.z - eyes.z);
 	Vec2f toShield(center.x - eyes.x, center.z - eyes.z);
 	if(glm::length(toAttacker) < 1.f || glm::length(toShield) < 10.f) {
-		return false;
+		return nullptr;
 	}
 	if(glm::dot(glm::normalize(toShield), glm::normalize(toAttacker)) < std::cos(MaxAngle)) {
-		return false;
+		return nullptr;
 	}
 	if(center.y < eyes.y - AboveEyes || center.y > eyes.y + BelowEyes) {
-		return false;
+		return nullptr;
 	}
 	if(glm::length(target - center) < 1.f || glm::dot(face, glm::normalize(target - center)) < MinFacing) {
+		return nullptr;
+	}
+
+	return shield;
+}
+
+bool blockVRShieldHit(const Entity & attacker, float & damage) {
+
+	/*
+	 * Physical shield block (user request, [vr] shield_block): the game's shield only adds to the armor class. A
+	 * shield held up towards the attacker blocks a share of a melee hit that lands, 40% + 0.5% per point of Defense,
+	 * at most 90%: more than the passive shield, as the shield has to be raised in time and hits from the side or
+	 * behind are not blocked.
+	 */
+	Entity * shield = (damage > 0.f) ? getVRRaisedShield(attacker) : nullptr;
+	if(!shield) {
 		return false;
 	}
 
@@ -1167,16 +1314,18 @@ bool blockVRShieldHit(const Entity & attacker, float & damage) {
 	damage -= blocked;
 
 	// The blow on the shield: its sound instead of flesh, a strong pulse, and wear
-	Material weapon = MATERIAL_FLESH; // Claws and fists
-	if(attacker.ioflags & IO_NPC) {
-		if(const Entity * weaponEntity = attacker._npcdata->weapon) {
-			weapon = weaponEntity->material;
-		}
-	}
-	ARX_SOUND_PlayCollision(shield->material, weapon, 1.f, 1.f, center, nullptr);
-	g_vr->getInput().vibrate(hand, 0.9f, 0.15f);
+	playShieldImpact(*shield, attacker, 0.9f);
 	ARX_DAMAGES_DurabilityLoss(shield, blocked * 0.1f);
 
+	return true;
+}
+
+bool deflectVRShieldHit(const Entity & attacker) {
+	Entity * shield = getVRRaisedShield(attacker);
+	if(!shield) {
+		return false;
+	}
+	playShieldImpact(*shield, attacker, 0.7f);
 	return true;
 }
 

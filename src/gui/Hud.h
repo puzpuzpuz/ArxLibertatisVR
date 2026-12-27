@@ -46,9 +46,16 @@ class HitStrengthGauge : public HudItem {
 	bool m_flashActive;
 	PlatformDuration m_flashTime;
 	float m_flashIntensity;
+	bool m_visible;
+	bool m_showsRecovery; //!< VR: the strength that comes back after a hit, instead of the charge of a strike
+	float m_strength;
+	PlatformDuration m_fullTime; //!< How long the strength has been full
 	
 public:
 	HitStrengthGauge();
+	
+	[[nodiscard]] bool isVisible() const { return m_visible; }
+	[[nodiscard]] bool showsRecovery() const { return m_showsRecovery; }
 	
 	void init();
 	void updateRect(const Rectf & parent);
@@ -442,6 +449,10 @@ public:
 	//! The damaged equipment icons while one is shown, else empty
 	Rectf damagedEquipmentIconArea() {
 		return damagedEquipmentGui.isDamaged() ? damagedEquipmentGui.rect() : Rectf();
+	}
+	//! VR: the gauge of the strength for the next hit while it comes back, else empty
+	Rectf strengthArea() {
+		return (hitStrengthGauge.isVisible() && hitStrengthGauge.showsRecovery()) ? hitStrengthGauge.rect() : Rectf();
 	}
 	//! The stealth icon while the player is hidden, else empty
 	Rectf stealthArea() { return stealthGauge.isVisible() ? stealthGauge.rect() : Rectf(); }

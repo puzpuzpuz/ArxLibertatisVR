@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <glm/vec3.hpp>
+
 namespace vr {
 
 /*!
@@ -81,6 +83,86 @@ private:
 	bool m_noticed = false;
 	float m_strikeTime = 0.f; // s the player strikes without a break
 	float m_time = 1000.f; // s since the last noticed strike started, the first one is always noticed
+	
+};
+
+/*!
+ * How far enemies turn towards the player during a blow (degrees)
+ *
+ * In the game they turn at 330°/s, also in the middle of a blow: it always follows the player, there is no way to step
+ * out of it. At half or a third of that it still follows most of a sidestep.
+ *
+ * \param dt How long this frame takes (s)
+ */
+inline float getStrikeTurn(float dt) {
+	const float TurnSpeed = 30.f; // degrees per second
+	return TurnSpeed * std::max(dt, 0.f);
+}
+
+/*!
+ * How far an enemy may still be turned away from the player when it releases a blow (degrees)
+ *
+ * It cannot catch up during the blow (see getStrikeTurn). Up to this, blows hit a player who stands still as often as
+ * straight ahead, at 20 to 30° half of those with a sword miss.
+ */
+constexpr float StrikeFacing = 15.f;
+
+/*!
+ * How near an enemy with a weapon has to be to release a blow at the player (cm)
+ *
+ * In the game that is 220 cm, which its hit spheres bridge. The blade itself does not reach that far: half of the blows
+ * hit up to about 85 cm more than its length, a bit less here as the enemy should not strike at the end of its reach.
+ *
+ * \param length  From the hand to the tip of the weapon
+ * \param stop    Where the enemy stops walking towards the player: from there it must strike in any case
+ * \param longest The distance of the game
+ */
+inline float getStrikeDistance(float length, float stop, float longest) {
+	const float ArmReach = 75.f; // With the body leaning forward, and the thickness of the player
+	const float Margin = 20.f;
+	return std::min(std::max(length + ArmReach, stop + Margin), longest);
+}
+
+/*!
+ * The blade of an enemy during a blow: where it was in the last frame and where it is now
+ *
+ * The tip of a sword moves up to 20 m/s, 28 cm in a frame at 72 Hz: checked only where it is in each frame, it could
+ * pass through an arm or the head in between.
+ */
+class EnemyBlade {
+	
+public:
+	
+	static constexpr float Radius = 12.f;     //!< cm from the middle of the blade that still hit
+	static constexpr float HeadRadius = 10.f; //!< cm, of the player's head around the line from the eyes to the neck
+	static constexpr double MaxGap = 0.1;     //!< s, after a longer time it is another blow, not the same movement
+	
+	//! Call it once per frame of the blow, with the time of the game (s)
+	void update(double time, const glm::vec3 & base, const glm::vec3 & tip) {
+		const double gap = time - m_time;
+		if(m_tracked && gap == 0.0) {
+			return; // Again in the same frame
+		}
+		const bool moved = m_tracked && gap > 0.0 && gap <= MaxGap; // Loading a save turns the time back
+		m_base[0] = moved ? m_base[1] : base;
+		m_tip[0] = moved ? m_tip[1] : tip;
+		m_base[1] = base;
+		m_tip[1] = tip;
+		m_time = time;
+		m_tracked = true;
+	}
+	
+	//! The hand holding it, in the last frame (0) and in this one (1)
+	[[nodiscard]] const glm::vec3 & base(size_t frame) const { return m_base[frame]; }
+	//! Its farthest point from the hand
+	[[nodiscard]] const glm::vec3 & tip(size_t frame) const { return m_tip[frame]; }
+	
+private:
+	
+	bool m_tracked = false;
+	double m_time = 0.0;
+	glm::vec3 m_base[2] = { glm::vec3(0.f), glm::vec3(0.f) };
+	glm::vec3 m_tip[2] = { glm::vec3(0.f), glm::vec3(0.f) };
 	
 };
 

@@ -1091,6 +1091,35 @@ void ARX_PHYSICS_Apply() {
 	}
 }
 
+// Define Time of Strike Damage
+static const float STRIKE_MUL = 0.25f;
+static const float STRIKE_MUL2 = 0.8f;
+
+#if ARX_HAVE_OPENXR
+/*!
+ * VR, with the modern rules: is this NPC striking at the player, from the release of the blow until it cannot hit
+ * anymore? It turns only slowly then, so that the player can step out of the way (see vr::getStrikeTurn).
+ */
+static bool isCommittedToStrike(Entity * io) {
+	
+	if(!isVRModernMelee() || !(io->ioflags & IO_NPC) || io->targetinfo != EntityHandle_Player) {
+		return false;
+	}
+	
+	const AnimLayer & layer = io->animlayer[1];
+	for(AnimationNumber first : { ANIM_BARE_STRIKE_LEFT, ANIM_1H_STRIKE_LEFT, ANIM_2H_STRIKE_LEFT,
+	                              ANIM_DAGGER_STRIKE_LEFT }) {
+		for(int j = 0; j < 4; j++) { // Left, right, top and bottom, each with a start, a cycle and a strike
+			if(isCurrentAnimation(io, 1, AnimationNumber(first + j * 3))) {
+				return layer.ctime <= layer.cur_anim->anims[0]->anim_time * STRIKE_MUL2;
+			}
+		}
+	}
+	
+	return false;
+}
+#endif
+
 void FaceTarget2(Entity * io) {
 	
 	if(io->ioflags & IO_NPC) {
@@ -1121,6 +1150,11 @@ void FaceTarget2(Entity * io) {
 		return;
 	
 	float rot = 0.33f * g_framedelay;
+	#if ARX_HAVE_OPENXR
+	if(isCommittedToStrike(io)) {
+		rot = vr::getStrikeTurn(g_framedelay * 0.001f);
+	}
+	#endif
 	
 	if(glm::abs(tt) < rot)
 		rot = glm::abs(tt);
@@ -1520,20 +1554,57 @@ static void finishAnimBeforeEvading(Entity * io) {
 	}
 }
 
-// Define Time of Strike Damage
-static const float STRIKE_MUL = 0.25f;
-static const float STRIKE_MUL2 = 0.8f;
 static const float STRIKE_DISTANCE = 220.f;
+
+/*!
+ * VR, with the modern rules: could a blow that this NPC releases now hit the player, if the player stays there?
+ *
+ * \param tolerance How near the NPC goes to its target
+ */
+static bool canStrikeReachPlayer([[maybe_unused]] const Entity & io, [[maybe_unused]] float tolerance) {
+	
+	#if ARX_HAVE_OPENXR
+	
+	if(!isVRModernMelee() || io.targetinfo != EntityHandle_Player) {
+		return true;
+	}
+	
+	/*
+	 * It hardly turns during the blow, so it has to face the player before. It does not always: while it reels from a hit
+	 * it does not turn, but the windup goes on, and the player can be somewhere else after that. Those that only stare
+	 * at the player turn the head and not the body, they would never strike.
+	 */
+	const float distance = glm::distance(getXZ(io.pos), getXZ(player.pos));
+	if(distance > 5.f && !(io._npcdata->behavior & BEHAVIOUR_STARE_AT)) { // Nearer than that it does not turn
+		const float wanted = 180.f + glm::degrees(getAngle(player.pos.x, player.pos.z, io.pos.x, io.pos.z));
+		const float turn = AngleDifference(MAKEANGLE(io.angle.getYaw()), MAKEANGLE(wanted));
+		if(glm::abs(turn) > vr::StrikeFacing) {
+			return false;
+		}
+	}
+	
+	// Fists, claws and bites do not hit with a blade, see CheckHit
+	if(ValidIOAddress(io._npcdata->weapon)) {
+		const float length = getVRWeaponLength(*io._npcdata->weapon);
+		return distance < vr::getStrikeDistance(length, tolerance, STRIKE_DISTANCE);
+	}
+	
+	#endif
+	
+	return true;
+}
 
 /*!
  * Decide if an NPC that is winding up (since aiming_start) strikes now: after its aim time, or at random from half of it
  *
- * \param tdist The squared distance to its target
+ * \param tdist     The squared distance to its target
+ * \param tolerance How near it goes to its target
  */
-static bool shouldReleaseStrike(IO_NPCDATA & npc, float tdist) {
+static bool shouldReleaseStrike(Entity & io, float tdist, float tolerance) {
 	
+	IO_NPCDATA & npc = *io._npcdata;
 	const GameInstant now = g_gameTime.now();
-	const bool inReach = tdist < square(STRIKE_DISTANCE);
+	const bool inReach = tdist < square(STRIKE_DISTANCE) && canStrikeReachPlayer(io, tolerance);
 	
 	/*
 	 * VR: the windup is held while the target is out of reach. It went on, so an enemy that came closer, or that the
@@ -1668,7 +1739,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 				
 			} else if(isCurrentAnimation(io, 1, cycle)) {
 				
-				if(shouldReleaseStrike(*io->_npcdata, tdist)) {
+				if(shouldReleaseStrike(*io, tdist, TOLERANCE)) {
 					changeAnimation(io, 1, strike);
 					SendIOScriptEvent(nullptr, io, SM_STRIKE, "bare");
 				}
@@ -1764,7 +1835,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 					
 				} else if(isCurrentAnimation(io, 1, cycle)) {
 					
-					if(shouldReleaseStrike(*io->_npcdata, tdist)) {
+					if(shouldReleaseStrike(*io, tdist, TOLERANCE)) {
 						changeAnimation(io, 1, strike);
 						if(io->_npcdata->weapontype & OBJECT_TYPE_1H) {
 							SendIOScriptEvent(nullptr, io, SM_STRIKE, "1h");
@@ -1780,6 +1851,11 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 				} else if(isCurrentAnimation(io, 1, strike)) {
 					
 					if(layer1.flags & EA_ANIMEND) {
+						#if ARX_HAVE_OPENXR
+						if(!(io->ioflags & IO_HIT) && io->targetinfo == EntityHandle_Player) {
+							logVREnemyBlow(*io, "missed");
+						}
+						#endif
 						io->ioflags &= ~IO_HIT;
 						changeAnimation(io, 1, ready);
 					} else {

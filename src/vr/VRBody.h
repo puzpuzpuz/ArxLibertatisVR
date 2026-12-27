@@ -55,6 +55,13 @@ bool getVRWristPose(VRHand hand, Vec3f & position, glm::quat & gripOrientation);
 bool getVRForearm(VRHand hand, Vec3f & elbow, Vec3f & wrist);
 
 /*!
+ * Mark the vertices of an arm of the player model, from the upper arm to the fingers (not the shoulder)
+ *
+ * \param vertices One entry for each vertex of the model, the others are left as they are
+ */
+void markVRArmVertices(const EERIE_3DOBJ & object, VRHand hand, std::vector<bool> & vertices);
+
+/*!
  * The hand of the arm that carries the shield: opposite the main hand, so that the main hand is free for the weapon. The
  * game always attaches the shield to the left forearm, for left-handed players it is drawn mirrored on the right one.
  */
