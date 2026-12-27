@@ -41,6 +41,16 @@ public:
 		}
 	}
 	
+	//! Move the tip on a circle, without slowing down before the end
+	void sweep(float radius, float angle, float duration) {
+		const glm::vec3 center = m_tip - glm::vec3(radius, 0.f, 0.f);
+		const int frames = int(std::lround(duration / m_dt));
+		for(int frame = 1; frame <= frames; frame++) {
+			const float at = glm::radians(angle) * (0.5f - 0.5f * std::cos(Pi * float(frame) / float(frames)));
+			update(center + radius * glm::vec3(std::cos(at), std::sin(at), 0.f));
+		}
+	}
+	
 	void hold(float duration) {
 		const int frames = int(std::lround(duration / m_dt));
 		for(int frame = 0; frame < frames; frame++) {
@@ -174,6 +184,35 @@ void testSpentMovement(int hz) {
 				check(!weapon.meets, "a weapon that was just moved into the way must parry");
 				weapon.move(glm::vec3(distance, 0.f, 0.f) + strike, 0.3f);
 				check(weapon.strikes > 0, "a strike right after a parry with a weapon at rest must hit");
+			}
+		}
+	}
+	
+	// Without a rest between them, also if the strike does not go back
+	for(float distance : { 0.5f, 0.8f }) {
+		for(float angle : { 45.f, 60.f, 90.f, 110.f, 150.f }) {
+			Weapon weapon(hz);
+			weapon.hold(1.f);
+			weapon.meets = true;
+			const glm::vec3 parried(distance, 0.f, 0.f);
+			weapon.move(parried, 0.2f);
+			check(!weapon.meets && weapon.strikes == 0, "the movement that parried must not hit");
+			const float a = glm::radians(angle);
+			weapon.move(parried + 1.5f * glm::vec3(std::cos(a), std::sin(a), 0.f), 0.3f);
+			check(float(weapon.strikes) >= 0.2f * float(hz), "a strike that follows a parry without a rest must hit");
+		}
+	}
+	
+	// But one long sweep does not both parry and hit
+	for(float radius : { 0.5f, 1.f, 1.3f }) {
+		for(float angle : { 60.f, 90.f, 120.f, 160.f }) {
+			for(float duration : { 0.25f, 0.35f, 0.5f, 0.7f }) {
+				Weapon weapon(hz);
+				weapon.hold(1.f);
+				weapon.meets = true;
+				weapon.sweep(radius, angle, duration);
+				check(!weapon.meets, "a sweep must parry a blow that is in the way");
+				check(weapon.strikes == 0, "a sweep that parried must not hit too");
 			}
 		}
 	}
@@ -393,6 +432,155 @@ void testShieldTurn(int hz) {
 	
 }
 
+//! How the user moves, and the arm with the weapon
+struct Fight {
+	float angle = 0.f;    //!< The body turns by this (degrees to the left)...
+	float duration = 1.f; //!< ...in this time (s)...
+	float lead = 0.f;     //!< ...and the head this much earlier (s)
+	float look = 0.f;     //!< The head turns away from the body (degrees to the left)
+	glm::vec3 step = glm::vec3(0.f);  //!< Of the whole body (m)
+	glm::vec3 parry = glm::vec3(0.f); //!< How far the arm moves the tip of the weapon (m)
+	float parryTime = 1.f;            //!< When it does that (s)
+	bool twoHands = false; //!< Both on the handle
+	bool shield = false;   //!< Held up in front of the chest, else the other hand hangs down
+};
+
+/*!
+ * The body starts to move after 1 s
+ *
+ * \return how long a blow that meets the weapon would have been parried (s)
+ */
+float fightWithWeapon(int hz, const Fight & fight) {
+	
+	const float dt = 1.f / float(hz);
+	const auto rotate = [](float yaw, const glm::vec3 & v) {
+		return glm::angleAxis(glm::radians(yaw), glm::vec3(0.f, 1.f, 0.f)) * v;
+	};
+	const auto toFacing = [&](float yaw) {
+		const glm::vec3 forward = rotate(yaw, glm::vec3(0.f, 0.f, -1.f));
+		return glm::vec3(forward.x, 0.f, -forward.z); // z forward in the game
+	};
+	
+	vr::BodyTracking tracking;
+	vr::ArmSpeed arm;
+	vr::ParryTiming timing;
+	float timed = 0.f;
+	for(int frame = 0; frame < int(3.f * float(hz)); frame++) {
+		
+		const float time = float(frame) * dt;
+		const float chest = fight.angle * smoothStep((time - 1.f - fight.lead) / fight.duration);
+		const float looking = fight.angle * smoothStep((time - 1.f) / fight.duration);
+		const float head = chest + glm::clamp(looking - chest, -80.f, 80.f) + fight.look * smoothStep((time - 1.f) / 0.2f);
+		const glm::vec3 neck = glm::vec3(0.f, 1.6f, 0.f) + fight.step * smoothStep((time - 1.f) / 0.4f);
+		const glm::vec3 moved = fight.parry * smoothStep((time - fight.parryTime) / 0.3f);
+		const glm::vec3 grip = neck + rotate(chest, glm::vec3(0.2f, -0.35f, -0.45f) + 0.4f * moved);
+		const glm::vec3 other = fight.shield ? glm::vec3(-0.05f, -0.35f, -0.4f) : glm::vec3(-0.25f, -0.8f, -0.05f);
+		
+		vr::BodyObservation user;
+		user.orientation = glm::angleAxis(glm::radians(head), glm::vec3(0.f, 1.f, 0.f));
+		user.head = neck - user.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+		user.hands = { fight.twoHands ? grip + rotate(chest, glm::vec3(0.f, 0.f, 0.12f)) : neck + rotate(chest, other),
+		               grip };
+		user.rotations = { glm::angleAxis(glm::radians(chest), glm::vec3(0.f, 1.f, 0.f)),
+		                   glm::angleAxis(glm::radians(chest), glm::vec3(0.f, 1.f, 0.f)) };
+		user.tracked = { true, true };
+		if(frame == 0) {
+			tracking.reset(user, glm::vec2(0.f));
+		} else {
+			tracking.update(user, dt);
+		}
+		
+		vr::Facing facing;
+		facing.chest = toFacing(tracking.yaw());
+		facing.head = toFacing(head);
+		check(std::abs(std::remainder(vr::getHeadTurn(facing) - (head - tracking.yaw()), 360.f)) < 0.1f,
+		      "the head must be turned to the same side as in the tracking space");
+		
+		vr::ArmSpeed::Pose pose;
+		pose.tip = neck + rotate(chest, glm::vec3(0.1f, 0.1f, -0.95f) + moved);
+		pose.neck = vr::BodyTracking::neck(user);
+		pose.heading = vr::BodyTracking::headHeading(user);
+		pose.headTurn = vr::getHeadTurn(facing);
+		pose.otherHand = user.hands[0];
+		pose.otherHandFree = !fight.twoHands;
+		timing.update(dt, arm.update(dt, pose));
+		timed += timing.isTimed() ? dt : 0.f;
+		
+	}
+	
+	return timed;
+}
+
+//! Only the arm parries: not a weapon that is held while the user turns or steps
+void testArmSpeed(int hz) {
+	
+	const glm::vec3 steps[] = { glm::vec3(0.f, 0.f, -0.6f), glm::vec3(0.6f, 0.f, 0.f), glm::vec3(0.f, -0.4f, 0.f) };
+	const glm::vec3 parries[] = { glm::vec3(0.5f, 0.f, 0.f), glm::vec3(-0.5f, 0.f, 0.f), glm::vec3(0.f, 0.5f, 0.f),
+	                              glm::vec3(-0.3f, -0.3f, 0.f) };
+	
+	for(int other = 0; other < 3; other++) { // The other hand
+		
+		Fight held;
+		held.twoHands = (other == 0);
+		held.shield = (other == 1);
+		
+		for(const glm::vec3 & step : steps) {
+			Fight fight = held;
+			fight.step = step;
+			check(fightWithWeapon(hz, fight) == 0.f, "stepping with a weapon that is held must not parry");
+		}
+		
+		for(float angle : { 60.f, -90.f, 120.f, -180.f }) {
+			for(float duration : { 0.25f, 0.5f, 1.f }) {
+				for(float lead : { 0.f, 0.1f, 0.3f, 0.7f }) {
+					if(held.twoHands && lead > 0.f) {
+						continue; // Not all of these turns can be told from a parry
+					}
+					Fight fight = held;
+					fight.angle = angle;
+					fight.duration = duration;
+					fight.lead = lead;
+					check(fightWithWeapon(hz, fight) == 0.f, "turning with a weapon that is held must not parry");
+				}
+			}
+		}
+		
+		for(const glm::vec3 & parry : parries) {
+			Fight fight = held;
+			fight.parry = parry;
+			check(std::abs(fightWithWeapon(hz, fight) - vr::ParryTiming::Window) <= 1.5f / float(hz),
+			      "the arm must be able to parry");
+			fight.step = steps[0];
+			check(fightWithWeapon(hz, fight) > 0.2f, "the arm must be able to parry while stepping");
+			fight.step = glm::vec3(0.f);
+			fight.look = 10.f;
+			check(fightWithWeapon(hz, fight) > 0.2f, "the arm must be able to parry while looking around");
+			fight.look = 0.f;
+			fight.angle = 90.f;
+			fight.duration = 0.5f;
+			fight.parryTime = 1.1f;
+			check(fightWithWeapon(hz, fight) > 0.2f, "the arm must be able to parry while turning");
+		}
+		
+	}
+	
+	// Without any movement of the body it is the speed of the swing
+	vr::Swing swing;
+	vr::ArmSpeed arm;
+	vr::ArmSpeed::Pose pose;
+	pose.neck = glm::vec3(0.f, 1.6f, 0.f);
+	pose.otherHand = glm::vec3(-0.3f, 1.f, -0.2f);
+	pose.otherHandFree = true;
+	for(int frame = 0; frame < hz; frame++) {
+		const float dt = 1.f / float(hz);
+		pose.tip = glm::vec3(std::sin(6.f * float(frame) * dt), 1.5f, -0.9f);
+		vr::updateSwing(swing, pose.tip, dt);
+		check(std::abs(arm.update(dt, pose) - swing.speed) < 0.001f, "the arm must be as fast as the weapon");
+	}
+	check(arm.update(0.f, pose) == 0.f, "a weapon that is only known now must not move");
+	
+}
+
 void testRiposte(int hz) {
 	
 	const float dt = 1.f / float(hz);
@@ -517,6 +705,7 @@ int main() {
 		testShield(hz);
 		testShieldMotion(hz);
 		testShieldTurn(hz);
+		testArmSpeed(hz);
 		testRiposte(hz);
 		testMeeting(hz);
 		testComing(hz);

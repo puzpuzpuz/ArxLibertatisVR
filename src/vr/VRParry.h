@@ -64,7 +64,7 @@ public:
 	/*!
 	 * Call it once per frame
 	 *
-	 * \param speed Of the tip of the weapon (m/s), see Swing::speed
+	 * \param speed Of the tip of the weapon, moved by the arm alone (m/s), see ArmSpeed
 	 */
 	void update(float dt, float speed) {
 		m_time += std::max(dt, 0.f);
@@ -176,6 +176,100 @@ inline glm::vec3 turnToFacing(const glm::vec3 & direction, const glm::vec3 & for
 	return glm::vec3(direction.x * forward.z - direction.z * forward.x, direction.y,
 	                 direction.x * forward.x + direction.z * forward.z);
 }
+
+//! How far the head is turned to the left from the chest (degrees)
+inline float getHeadTurn(const Facing & facing) {
+	const glm::vec3 head = turnToFacing(facing.head, facing.chest);
+	return glm::degrees(std::atan2(-head.x, head.z));
+}
+
+/*!
+ * How fast the arm moves the weapon, without the movement of the whole body
+ *
+ * Turning or stepping with a weapon that is only held moves its tip faster than ParryTiming::StartSpeed: any blow that
+ * met it just after that was parried completely. So the speed of the tip is measured as if the body made as much of the
+ * movement as it can have made, and only the rest counts:
+ *
+ * - The neck tells how the body moves from one place to another.
+ * - The other hand tells how it turns: in a turn it goes around the neck as fast as the weapon.
+ * - With both hands on the handle, or if the other one is not tracked, nothing tells a turn from moving the weapon to
+ *   the side. Then the body can have turned as fast as the head, or as fast as the weapon while the head already faces
+ *   further to that side than the chest: the head turns first, and the estimated chest (see BodyTracking) follows late.
+ */
+class ArmSpeed {
+	
+public:
+	
+	static constexpr float HeadAhead = 15.f; //!< Degrees from the chest from which the body can still follow the head
+	static constexpr float MinReach = 0.1f;  //!< m from the neck to the side: a hand nearer than that tells no turn
+	
+	//! Everything in the tracking space (m, y points up)
+	struct Pose {
+		glm::vec3 tip = glm::vec3(0.f);  //!< Of the weapon
+		glm::vec3 neck = glm::vec3(0.f); //!< See BodyTracking::neck
+		float heading = 0.f;             //!< Of the head (degrees), see BodyTracking::headHeading
+		float headTurn = 0.f;            //!< From the chest, see getHeadTurn
+		glm::vec3 otherHand = glm::vec3(0.f);
+		bool otherHandFree = false;      //!< It is tracked, and not on the handle of the weapon
+	};
+	
+	/*!
+	 * Call it once per frame
+	 *
+	 * \return the speed (m/s), smoothed like Swing::speed: the same if the body does not move
+	 */
+	float update(float dt, const Pose & pose) {
+		if(!m_known || dt <= 0.f) {
+			m_speed = 0.f;
+		} else {
+			m_speed += (getSpeed(dt, m_previous, pose) - m_speed) * (1.f - std::exp(-dt / SwingSmoothTime));
+		}
+		m_previous = pose;
+		m_known = true;
+		return m_speed;
+	}
+	
+private:
+	
+	//! How fast something here (from the neck) turns around the neck (radians per second to the left)
+	static float getTurn(const glm::vec3 & at, const glm::vec3 & velocity) {
+		const float distance2 = at.x * at.x + at.z * at.z;
+		return (distance2 > MinReach * MinReach) ? (at.z * velocity.x - at.x * velocity.z) / distance2 : 0.f;
+	}
+	
+	static float getSpeed(float dt, const Pose & from, const Pose & to) {
+		
+		const glm::vec3 neck = (to.neck - from.neck) / dt;
+		const glm::vec3 inRoom = (to.tip - from.tip) / dt;
+		const glm::vec3 velocity = inRoom - neck;
+		const glm::vec3 at = (from.tip + to.tip - from.neck - to.neck) * 0.5f;
+		
+		// Also without the neck: the head alone can move too
+		float speed = std::min(glm::length(inRoom), glm::length(velocity));
+		const auto turn = [&](float rate) {
+			speed = std::min(speed, glm::length(velocity - rate * glm::vec3(at.z, 0.f, -at.x)));
+		};
+		
+		const glm::vec3 hand = (from.otherHand + to.otherHand - from.neck - to.neck) * 0.5f;
+		if(from.otherHandFree && to.otherHandFree && glm::length(glm::vec2(hand.x, hand.z)) > MinReach) {
+			turn(getTurn(hand, (to.otherHand - from.otherHand) / dt - neck));
+			return speed;
+		}
+		
+		turn(glm::radians(std::remainder(to.heading - from.heading, 360.f)) / dt);
+		const float rate = getTurn(at, velocity);
+		if(std::abs(to.headTurn) > HeadAhead && rate * to.headTurn > 0.f) {
+			turn(rate);
+		}
+		
+		return speed;
+	}
+	
+	bool m_known = false;
+	Pose m_previous;
+	float m_speed = 0.f;
+	
+};
 
 /*!
  * How the arm moved the shield in the last moments

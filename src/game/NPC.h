@@ -223,6 +223,7 @@ struct IO_NPCDATA {
 	math::Quantizer m_magicalDamageQuantizer;
 	
 	GameInstant m_staggerTime; //!< When it was staggered last, see \ref isNpcStaggered (not saved)
+	bool m_blowStopped; //!< Its blow was stopped, but the movement goes on, see \ref repelNpc (not saved)
 	
 };
 
@@ -258,7 +259,7 @@ void staggerNpc(Entity & npc);
  * staggered
  *
  * Also if it was staggered a moment ago: it has to strike again first, so this cannot keep it from fighting. Large
- * creatures only lose the blow.
+ * creatures, and those without a hit animation, only lose the blow: they go on with the movement, without any effect.
  */
 void repelNpc(Entity & npc);
 

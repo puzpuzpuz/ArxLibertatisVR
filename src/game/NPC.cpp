@@ -1336,16 +1336,16 @@ static bool isLargeNpc(const Entity & npc) {
 }
 
 /*!
- * End the blow of an NPC, also while it winds up: back to the guard, from which the next one starts
+ * Is this NPC in the middle of a blow, also while it winds up?
  *
- * The strike animations are on another layer than the hit animations: a staggered NPC goes on with its blow after that.
+ * \param guard Set to the animation from which its next blow starts
  */
-static void cancelStrike(Entity & npc) {
+static bool isStriking(Entity & npc, AnimationNumber & guard) {
 	
 	// The same animations can be used with and without weapons, so the weapon decides where to go back to
 	const ItemType weapon = npc._npcdata->weapontype;
 	AnimationNumber first = ANIM_BARE_STRIKE_LEFT_START;
-	AnimationNumber guard = ANIM_BARE_WAIT;
+	guard = ANIM_BARE_WAIT;
 	if(weapon & OBJECT_TYPE_1H) {
 		first = ANIM_1H_STRIKE_LEFT_START;
 		guard = ANIM_1H_WAIT;
@@ -1359,16 +1359,11 @@ static void cancelStrike(Entity & npc) {
 	
 	for(int i = 0; i < 12; i++) { // Left, right, top and bottom, each with a start, a cycle and a strike
 		if(isCurrentAnimation(&npc, 1, AnimationNumber(first + i))) {
-			if(npc.anims[guard]) {
-				changeAnimation(&npc, 1, guard, EA_LOOP);
-			} else {
-				stopAnimation(&npc, 1);
-			}
-			npc.ioflags &= ~IO_HIT; // Otherwise its next blow would do nothing
-			return;
+			return true;
 		}
 	}
 	
+	return false;
 }
 
 void repelNpc(Entity & npc) {
@@ -1377,11 +1372,30 @@ void repelNpc(Entity & npc) {
 		return;
 	}
 	
-	cancelStrike(npc);
-	
-	if(!isLargeNpc(npc)) {
-		playStagger(npc);
+	AnimationNumber guard;
+	const bool striking = isStriking(npc, guard);
+	const bool staggered = !isLargeNpc(npc) && playStagger(npc);
+	if(!striking) {
+		return;
 	}
+	
+	if(!staggered) {
+		/*
+		 * Nothing holds it back: from the guard its next blow would start at once, sooner than after a blow that lands. So
+		 * it goes on with the movement, but that does nothing anymore.
+		 */
+		npc.ioflags |= IO_HIT;
+		npc._npcdata->m_blowStopped = true;
+		return;
+	}
+	
+	// The strike animations are on another layer than the hit animations: it would go on with the blow after that
+	if(npc.anims[guard]) {
+		changeAnimation(&npc, 1, guard, EA_LOOP);
+	} else {
+		stopAnimation(&npc, 1);
+	}
+	npc.ioflags &= ~IO_HIT; // Otherwise its next blow would do nothing
 	
 }
 
@@ -1929,6 +1943,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 					
 					if(shouldReleaseStrike(*io, tdist, TOLERANCE)) {
 						changeAnimation(io, 1, strike);
+						io->_npcdata->m_blowStopped = false;
 						if(io->_npcdata->weapontype & OBJECT_TYPE_1H) {
 							SendIOScriptEvent(nullptr, io, SM_STRIKE, "1h");
 						}
@@ -1968,7 +1983,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 								   && isCurrentAnimation(io, 1, strike)) { // Not if the blow was stopped, see repelNpc
 									io->ioflags |= IO_HIT;
 								}
-							} else {
+							} else if(!io->_npcdata->m_blowStopped) {
 								ARX_EQUIPMENT_Strike_Check(io, io->_npcdata->weapon, 1, 1, io->targetinfo);
 							}
 						}

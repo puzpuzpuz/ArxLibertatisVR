@@ -59,6 +59,7 @@
 #include "scene/Object.h"
 #include "script/Script.h"
 #include "vr/VRBody.h"
+#include "vr/VRBodyTracking.h"
 #include "vr/VRCamera.h"
 #include "vr/VRControls.h"
 #include "vr/VREnemyTiming.h"
@@ -79,6 +80,7 @@ vr::StrikeWindow g_strikeWindow;
 vr::PullBack g_pullBack;
 vr::StrikeRecovery g_recovery;
 std::vector<EntityHandle> g_struck; // What the current swing of the weapon hit, each target only once
+vr::ArmSpeed g_armSpeed;       // Of the held weapon
 vr::ParryTiming g_parryTiming; // Of the held weapon
 vr::Riposte g_riposte;
 vr::ShieldMotion g_shieldMotion;
@@ -232,6 +234,7 @@ void resetSwings() {
 	g_pullBack.release();
 	g_struck.clear();
 	g_bladeSweep = BladeSweep();
+	g_armSpeed = vr::ArmSpeed();
 	g_parryTiming = vr::ParryTiming();
 	g_tipMotion = Vec3f(0.f);
 }
@@ -340,6 +343,46 @@ float getStrikeCost(bool glanced) {
 	return glanced ? vr::StrikeRecovery::GlanceCost : 1.f;
 }
 
+//! Which way the player faces now
+vr::Facing getFacing(const glm::mat3x3 & head) {
+	vr::Facing facing;
+	facing.chest = angleToVectorXZ(player.angle.getYaw());
+	// Also when looking down or up, see BodyTracking::headHeading
+	const Vec3f forward = head * Vec3f(0.f, 0.f, 1.f);
+	const Vec3f down = head * Vec3f(0.f, 1.f, 0.f);
+	const Vec3f horizontal = (forward - down * forward.y) * Vec3f(1.f, 0.f, 1.f);
+	facing.head = (glm::length(horizontal) > 0.001f) ? glm::normalize(horizontal) : facing.chest;
+	return facing;
+}
+
+/*!
+ * How fast the arm moves the held weapon, see vr::ArmSpeed
+ *
+ * \param tip Of the weapon (tracking space, m)
+ */
+float updateArmSpeed(VRHand hand, const Vec3f & tip, float dt) {
+	
+	vr::BodyObservation user;
+	Vec3f eyes;
+	glm::mat3x3 head;
+	if(!getVRTrackedHeadPose(user.head, user.orientation) || !getVRHeadPose(eyes, head)) {
+		g_armSpeed = vr::ArmSpeed();
+		return 0.f;
+	}
+	
+	const VRHand other = (hand == VRHandLeft) ? VRHandRight : VRHandLeft;
+	const VRHandState & otherState = g_vr->getInput().getHand(other);
+	
+	vr::ArmSpeed::Pose pose;
+	pose.tip = tip;
+	pose.neck = vr::BodyTracking::neck(user);
+	pose.heading = vr::BodyTracking::headHeading(user);
+	pose.headTurn = vr::getHeadTurn(getFacing(head));
+	pose.otherHand = otherState.grip.position;
+	pose.otherHandFree = otherState.grip.valid && !isVRHandOnWeaponHandle(other);
+	return g_armSpeed.update(dt, pose);
+}
+
 void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) {
 
 	const VRHand hand = getVRWeaponHand(); // The hand holding the weapon
@@ -351,6 +394,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		g_pullBack.release();
 		g_struck.clear();
 		g_bladeSweep = BladeSweep();
+		g_armSpeed = vr::ArmSpeed();
 		g_parryTiming.update(dt, 0.f);
 		return;
 	}
@@ -363,7 +407,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 
 	Vec3f motion = swing.tracked ? tip - swing.previous : Vec3f(0.f);
 	bool started = updateSwing(swing, tip, dt);
-	g_parryTiming.update(dt, swing.speed);
+	g_parryTiming.update(dt, updateArmSpeed(hand, tip, dt));
 	g_tipMotion = motion;
 	if(started) {
 		g_struck.clear();
@@ -1089,6 +1133,7 @@ void resetVRCombatLevelState() {
 	g_recovery.reset();
 	g_struck.clear();
 	g_attackers.clear();
+	g_armSpeed = vr::ArmSpeed();
 	g_parryTiming = vr::ParryTiming();
 	g_riposte.end();
 	g_shieldMotion.clear();
@@ -1307,18 +1352,6 @@ Entity * getShieldPose(Vec3f & eyes, glm::mat3x3 & head, vr::ShieldPose & pose) 
 //! What the shield has to be held towards: the chest of the attacker, from the eyes
 Vec3f getShieldTarget(const Entity & attacker, const Vec3f & eyes) {
 	return attacker.pos + Vec3f(0.f, -120.f, 0.f) - eyes;
-}
-
-//! Which way the player faces now
-vr::Facing getFacing(const glm::mat3x3 & head) {
-	vr::Facing facing;
-	facing.chest = angleToVectorXZ(player.angle.getYaw());
-	// Also when looking down or up, see BodyTracking::headHeading
-	const Vec3f forward = head * Vec3f(0.f, 0.f, 1.f);
-	const Vec3f down = head * Vec3f(0.f, 1.f, 0.f);
-	const Vec3f horizontal = (forward - down * forward.y) * Vec3f(1.f, 0.f, 1.f);
-	facing.head = (glm::length(horizontal) > 0.001f) ? glm::normalize(horizontal) : facing.chest;
-	return facing;
 }
 
 //! When the arm raised the shield towards the attacker

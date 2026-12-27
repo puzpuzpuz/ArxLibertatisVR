@@ -739,6 +739,15 @@ bool getVRHeadPose(Vec3f & position, glm::mat3x3 & rotation) {
 	return true;
 }
 
+bool getVRTrackedHeadPose(Vec3f & position, glm::quat & orientation) {
+	if(!g_vr || !g_vr->isRenderingFrame()) {
+		return false;
+	}
+	position = (toVec(g_vr->getView(0).pose.position) + toVec(g_vr->getView(1).pose.position)) * 0.5f;
+	orientation = toQuat(g_vr->getView(0).pose.orientation);
+	return true;
+}
+
 bool trackingPoseToWorld(const Vec3f & position, const glm::quat & orientation,
                          Vec3f & worldPosition, glm::quat & worldOrientation) {
 	

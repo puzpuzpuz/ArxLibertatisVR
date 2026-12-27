@@ -204,14 +204,15 @@ How you hold the weapon and put it away depends on VR settings → Weapon auto-h
 
 **Parrying.** Move your weapon into the way of an enemy's weapon at the moment the blow comes: the blades meet with a
 ringing clash and a burst of sparks, the blow does no damage and the enemy reels back. Raising your shield at the last
-moment, after it was down for half a second, does the same, also against claws, fists and bites. Your arm has to raise
-it: turning towards an enemy with the shield already up only blocks a part, as usual. Then your strength is back at
-once, and the gauge flashes blue for a second: a hit in this time (a riposte) always gets through the armor and is a
-critical one. A weapon that is only held in the way takes a smaller part of the damage than a shield, with a dull thud.
-Waving it around does not parry: wait more than half a second between two tries. A blade that already went past you is
-no longer in the way, so you can strike back right after you avoided a blow. Trolls, golems and other large creatures
-lose the blow, but do not reel back. A blow that you stop can wear the weapon or the shield a little, one that hits
-you can wear everything you have equipped.
+moment, after it was down for half a second, does the same, also against claws, fists and bites. Your arm has to move
+the weapon or raise the shield: turning towards an enemy or stepping with it already up only blocks a part. Then your
+strength is back at once, and the gauge flashes blue for a second: a hit in this time (a riposte) always gets through
+the armor and is a critical one. You can strike straight out of the parry, but one long sweep does not both parry and
+hit. A weapon that is only held in the way takes a smaller part of the damage than a shield, with a dull thud. Waving it
+around does not parry: wait more than half a second between two tries. A blade that already went past you is no longer
+in the way, so you can strike back right after you avoided a blow. Trolls, golems and other large creatures lose the
+blow, but do not reel back. A blow that you stop can wear the weapon or the shield a little, one that hits you can wear
+everything you have equipped.
 
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
 trigger to take the string, pull back and let go.
