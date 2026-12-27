@@ -94,6 +94,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "graphics/data/TextureContainer.h"
 #include "graphics/data/Mesh.h"
 #include "graphics/data/MeshManipulation.h"
+#include "graphics/effects/Decal.h"
 #include "graphics/particle/ParticleEffects.h"
 #include "graphics/particle/MagicFlare.h"
 
@@ -101,6 +102,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #include "math/Angle.h"
 #include "math/Random.h"
+#include "math/RandomVector.h"
 #include "math/Vector.h"
 
 #include "physics/CollisionShapes.h"
@@ -1505,6 +1507,19 @@ static void TryAndCheckAnim(Entity * io, long animnum, long layerIndex) {
 	}
 }
 
+/*!
+ * End the current animation of an NPC that tries to dodge or to step aside
+ *
+ * Not in VR: changeAnimation does this for a step that starts. Without one (no such animations, or no room) it restarts
+ * the blending from the last pose each time, and the NPC freezes for as long as it keeps trying.
+ */
+static void finishAnimBeforeEvading(Entity * io) {
+	if(!isPlayerFightingInVR()) {
+		AcquireLastAnim(io);
+		FinishAnim(io, io->animlayer[0].cur_anim);
+	}
+}
+
 // Define Time of Strike Damage
 static const float STRIKE_MUL = 0.25f;
 static const float STRIKE_MUL2 = 0.8f;
@@ -1535,7 +1550,6 @@ static bool shouldReleaseStrike(IO_NPCDATA & npc, float tdist) {
 //! Main animations management
 static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	
-	const AnimLayer & layer0 = io->animlayer[0];
 	AnimLayer & layer1 = io->animlayer[1];
 	
 	float tdist = std::numeric_limits<float>::max();
@@ -1573,8 +1587,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	          && happensInFrame(0.15f) && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT) ) {
 		// Evade while (not) casting
 		
-		AcquireLastAnim(io);
-		FinishAnim(io, layer0.cur_anim);
+		finishAnimBeforeEvading(io);
 		float r = (tdist < square(340)) ? 0.f : Random::getf();
 		if(r < 0.33f) {
 			TryAndCheckAnim(io, ANIM_FIGHT_WALK_BACKWARD, 0);
@@ -1587,14 +1600,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	}
 	
 	if(IsPlayerStriking() && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT)) {
-		/*
-		 * Not in VR: changeAnimation does this for a dodge that starts. Without one (no such animations, or no room) it
-		 * restarts the blending from the last pose in every frame, and the enemy freezes for as long as it notices the strike.
-		 */
-		if(!isPlayerFightingInVR()) {
-			AcquireLastAnim(io);
-			FinishAnim(io, layer0.cur_anim);
-		}
+		finishAnimBeforeEvading(io);
 		float r = Random::getf();
 		if(r < 0.2f) {
 			TryAndCheckAnim(io, ANIM_FIGHT_WALK_BACKWARD, 0);
