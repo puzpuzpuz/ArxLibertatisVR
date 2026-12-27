@@ -1270,11 +1270,11 @@ Vec3f getMiddle(const EERIE_3DOBJ & obj) {
 }
 
 /*!
- * Where the shield of the player is, from the eyes: its middle as drawn, and its face
+ * Where the shield of the player is in this frame, from the eyes: its middle, and its face
  *
  * \return the shield, or nullptr if there is none or if it is not known where it is
  */
-Entity * getShieldPose(Vec3f & eyes, vr::ShieldPose & pose) {
+Entity * getShieldPose(Vec3f & eyes, glm::mat3x3 & head, vr::ShieldPose & pose) {
 	
 	if(!isVRMotionControlled() || !isVRPlayerView()) {
 		return nullptr;
@@ -1285,14 +1285,12 @@ Entity * getShieldPose(Vec3f & eyes, vr::ShieldPose & pose) {
 		return nullptr;
 	}
 	// The shield is attached to the forearm of the model, which the controller in that hand moves
-	Vec3f elbow, wrist;
-	glm::mat3x3 head;
-	if(!getVRForearm(getVRShieldHand(), elbow, wrist) || !getVRHeadPose(eyes, head)) {
+	Vec3f elbow, wrist, center;
+	if(!getVRForearm(getVRShieldHand(), elbow, wrist) || !getVRHeadPose(eyes, head) || !getVRShieldCenter(center)) {
 		return nullptr;
 	}
 	
 	// It faces away from the forearm it is strapped to
-	const Vec3f center = getMiddle(*shield->obj);
 	Vec3f arm = wrist - elbow;
 	float armLength2 = glm::dot(arm, arm);
 	float along = (armLength2 > 1.f) ? glm::clamp(glm::dot(center - elbow, arm) / armLength2, 0.f, 1.f) : 0.f;
@@ -1311,11 +1309,16 @@ Vec3f getShieldTarget(const Entity & attacker, const Vec3f & eyes) {
 	return attacker.pos + Vec3f(0.f, -120.f, 0.f) - eyes;
 }
 
-//! From the world to the body of the player: x to its side, z forward
-Vec3f turnToBody(const Vec3f & direction) {
-	const Vec3f forward = angleToVectorXZ(player.angle.getYaw());
-	return Vec3f(direction.x * forward.z - direction.z * forward.x, direction.y,
-	             direction.x * forward.x + direction.z * forward.z);
+//! Which way the player faces now
+vr::Facing getFacing(const glm::mat3x3 & head) {
+	vr::Facing facing;
+	facing.chest = angleToVectorXZ(player.angle.getYaw());
+	// Also when looking down or up, see BodyTracking::headHeading
+	const Vec3f forward = head * Vec3f(0.f, 0.f, 1.f);
+	const Vec3f down = head * Vec3f(0.f, 1.f, 0.f);
+	const Vec3f horizontal = (forward - down * forward.y) * Vec3f(1.f, 0.f, 1.f);
+	facing.head = (glm::length(horizontal) > 0.001f) ? glm::normalize(horizontal) : facing.chest;
+	return facing;
 }
 
 //! When the arm raised the shield towards the attacker
@@ -1325,7 +1328,7 @@ vr::ShieldTiming getShieldTiming(const Entity & attacker) {
 	if(!getVRHeadPose(eyes, head)) {
 		return vr::ShieldTiming();
 	}
-	return g_shieldMotion.getTiming(turnToBody(getShieldTarget(attacker, eyes)));
+	return g_shieldMotion.getTiming(getShieldTarget(attacker, eyes), getFacing(head));
 }
 
 //! Vibrate the hand with the weapon, and the other one too while it holds the handle
@@ -1557,8 +1560,9 @@ Entity * getVRRaisedShield(const Entity & attacker) {
 	}
 	
 	Vec3f eyes;
+	glm::mat3x3 head;
 	vr::ShieldPose pose;
-	Entity * shield = getShieldPose(eyes, pose);
+	Entity * shield = getShieldPose(eyes, head, pose);
 	
 	return (shield && vr::isShieldTowards(pose, getShieldTarget(attacker, eyes))) ? shield : nullptr;
 }
@@ -1798,9 +1802,10 @@ static void updateShieldMotion(float dt) {
 	}
 	
 	Vec3f eyes;
+	glm::mat3x3 head;
 	vr::ShieldPose pose;
-	if(getShieldPose(eyes, pose)) {
-		g_shieldMotion.add(dt, { turnToBody(pose.center), turnToBody(pose.face) });
+	if(getShieldPose(eyes, head, pose)) {
+		g_shieldMotion.add(dt, pose, getFacing(head));
 	} else {
 		g_shieldMotion.hold(dt);
 	}

@@ -6,6 +6,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include "vr/VRBodyTracking.h"
 #include "vr/VRParry.h"
 #include "vr/VRSwing.h"
 
@@ -62,7 +66,8 @@ private:
 		if(meets && timing.isTimed()) {
 			meets = false;
 			timing.spend();
-			parriedSwing = !m_swing.parry(motion);
+			parriedSwing = m_swing.active;
+			m_swing.parry(motion);
 			strikes = 0;
 		}
 	}
@@ -150,6 +155,29 @@ void testSpentMovement(int hz) {
 	}
 	check(parriedBefore, "a movement must also parry before it is a swing");
 	
+	vr::Swing resting;
+	vr::updateSwing(resting, glm::vec3(0.f), 1.f / float(hz));
+	vr::updateSwing(resting, glm::vec3(0.f), 1.f / float(hz));
+	check(!resting.parry(glm::vec3(0.f)) && !resting.active, "a weapon at rest must not start a spent swing");
+	
+	// Already held in the way when the blades meet: the strike after it can start at once, in any direction
+	for(float distance : { 0.3f, 0.5f, 0.8f }) {
+		for(float held : { 0.05f, 0.1f }) {
+			for(const glm::vec3 & strike : { glm::vec3(0.f, 0.f, 1.5f), glm::vec3(1.5f, 0.f, 0.f),
+			                                 glm::vec3(-1.5f, 0.f, 0.f) }) {
+				Weapon weapon(hz);
+				weapon.hold(1.f);
+				weapon.move(glm::vec3(distance, 0.f, 0.f), 0.15f);
+				weapon.hold(held);
+				weapon.meets = true;
+				weapon.hold(0.05f);
+				check(!weapon.meets, "a weapon that was just moved into the way must parry");
+				weapon.move(glm::vec3(distance, 0.f, 0.f) + strike, 0.3f);
+				check(weapon.strikes > 0, "a strike right after a parry with a weapon at rest must hit");
+			}
+		}
+	}
+	
 }
 
 //! How long a shield stops all of the blows while it is moved up and down for 10 s (s)
@@ -210,44 +238,158 @@ void testShieldMotion(int hz) {
 	check(!vr::isShieldTowards(down, front) && !vr::isShieldTowards(down, side), "a lowered shield must not be held up");
 	
 	vr::ShieldMotion motion;
-	check(!motion.getTiming(front).isTimed(), "a shield that is not known must not stop all of a blow");
+	check(!motion.getTiming(front, {}).isTimed(), "a shield that is not known must not stop all of a blow");
 	for(int frame = 0; frame < hz; frame++) {
-		motion.add(dt, down);
+		motion.add(dt, down, {});
 	}
 	float timed = 0.f;
 	for(int frame = 0; frame < 3 * hz; frame++) {
-		motion.add(dt, up);
-		timed += motion.getTiming(front).isTimed() ? dt : 0.f;
-		check(!motion.getTiming(side).isTimed(), "a shield must not stop a blow from the side");
+		motion.add(dt, up, {});
+		timed += motion.getTiming(front, {}).isTimed() ? dt : 0.f;
+		check(!motion.getTiming(side, {}).isTimed(), "a shield must not stop a blow from the side");
 	}
 	check(std::abs(timed - vr::ShieldTiming::Window) <= 1.5f * dt, "a shield must stop all of a blow just after it is up");
 	
 	// Held up all the time, only the enemy walks around the player or the player turns to it
 	for(int frame = 0; frame <= hz; frame++) {
-		motion.add(dt, up);
+		motion.add(dt, up, {});
 		const float angle = 0.5f * Pi * (1.f - float(frame) / float(hz)); // From the side to the front
-		check(!motion.getTiming(glm::vec3(150.f * std::sin(angle), 50.f, 150.f * std::cos(angle))).isTimed(),
+		check(!motion.getTiming(glm::vec3(150.f * std::sin(angle), 50.f, 150.f * std::cos(angle)), {}).isTimed(),
 		      "a shield that is held up must not stop all of a blow when the enemy comes in front of it");
 	}
 	
 	// Not tracked for a while, or no time passes
 	for(int frame = 0; frame < hz; frame++) {
 		motion.hold(dt);
-		motion.add(0.f, down);
+		motion.add(0.f, down, {});
 	}
-	motion.add(dt, up);
-	check(!motion.getTiming(front).isTimed(), "a shield that was not tracked must stay where it was");
+	motion.add(dt, up, {});
+	check(!motion.getTiming(front, {}).isTimed(), "a shield that was not tracked must stay where it was");
 	
 	// Down again and up
 	for(int frame = 0; frame < hz; frame++) {
-		motion.add(dt, down);
-		check(!motion.getTiming(front).isTimed(), "a lowered shield must not stop a blow");
+		motion.add(dt, down, {});
+		check(!motion.getTiming(front, {}).isTimed(), "a lowered shield must not stop a blow");
 	}
-	motion.add(dt, up);
-	check(motion.getTiming(front).isTimed(), "a shield that is raised again must stop all of a blow");
+	motion.add(dt, up, {});
+	check(motion.getTiming(front, {}).isTimed(), "a shield that is raised again must stop all of a blow");
 	motion.clear();
-	motion.add(dt, up);
-	check(!motion.getTiming(front).isTimed(), "a shield that is only known now must not stop all of a blow");
+	motion.add(dt, up, {});
+	check(!motion.getTiming(front, {}).isTimed(), "a shield that is only known now must not stop all of a blow");
+	
+}
+
+//! Where the user holds the hands and looks while turning (degrees to the left)
+struct Turn {
+	float chest = 0.f; //!< And the arm with the shield, which is held still
+	float head = 0.f;
+	float sword = 0.f;
+};
+
+/*!
+ * \param turn Of the user at a time (s)
+ * \param up   When the shield is raised (s)
+ * \param to   Where the enemy is (degrees to the left)
+ * \return how long a blow of this enemy would have been stopped completely (s)
+ */
+template <typename Function>
+float turnWithShield(int hz, float length, Function turn, float up, float to) {
+	
+	const float dt = 1.f / float(hz);
+	const auto rotate = [](float yaw, const glm::vec3 & v) {
+		return glm::angleAxis(glm::radians(yaw), glm::vec3(0.f, 1.f, 0.f)) * v;
+	};
+	const auto toGame = [](const glm::vec3 & v) { return glm::vec3(v.x, -v.y, -v.z); }; // y down, z forward
+	
+	vr::BodyTracking tracking;
+	vr::ShieldMotion motion;
+	float timed = 0.f;
+	for(int frame = 0; frame < int(length * float(hz)); frame++) {
+		
+		const float time = float(frame) * dt;
+		const Turn now = turn(time);
+		const bool raised = time >= up;
+		const glm::vec3 neck(0.f, 1.6f, 0.f);
+		const glm::vec3 shield = rotate(now.chest, raised ? glm::vec3(-0.05f, -0.35f, -0.4f)
+		                                                  : glm::vec3(-0.25f, -0.85f, -0.1f));
+		const glm::vec3 face = rotate(now.chest, raised ? glm::vec3(0.f, 0.f, -1.f) : glm::vec3(-1.f, 0.f, 0.f));
+		
+		vr::BodyObservation pose;
+		pose.orientation = glm::angleAxis(glm::radians(now.head), glm::vec3(0.f, 1.f, 0.f));
+		pose.head = neck - pose.orientation * glm::vec3(0.f, -0.1f, 0.08f);
+		pose.hands = { neck + shield, neck + rotate(now.sword, glm::vec3(0.25f, -0.45f, -0.35f)) };
+		pose.rotations = { glm::angleAxis(glm::radians(now.chest), glm::vec3(0.f, 1.f, 0.f)),
+		                   glm::angleAxis(glm::radians(now.sword), glm::vec3(0.f, 1.f, 0.f)) };
+		pose.tracked = { true, true };
+		if(frame == 0) {
+			tracking.reset(pose, glm::vec2(0.f), now.chest);
+		} else {
+			tracking.update(pose, dt);
+		}
+		
+		vr::Facing facing;
+		facing.chest = toGame(rotate(tracking.yaw(), glm::vec3(0.f, 0.f, -1.f)));
+		facing.head = toGame(rotate(now.head, glm::vec3(0.f, 0.f, -1.f)));
+		const vr::ShieldPose held = { toGame(neck + shield - pose.head) * 100.f, toGame(face) };
+		const glm::vec3 target = toGame(rotate(to, glm::vec3(0.f, -0.5f, -1.5f))) * 100.f;
+		motion.add(dt, held, facing);
+		if(vr::isShieldTowards(held, target) && motion.getTiming(target, facing).isTimed()) {
+			timed += dt;
+		}
+		
+	}
+	
+	return timed;
+}
+
+float smoothStep(float t) {
+	t = glm::clamp(t, 0.f, 1.f);
+	return t * t * (3.f - 2.f * t);
+}
+
+//! The user turns to an enemy, or only looks around: the estimated chest comes later, and the head earlier
+void testShieldTurn(int hz) {
+	
+	for(float angle : { 60.f, -90.f, 120.f, -180.f }) {
+		for(float duration : { 0.25f, 0.35f, 0.7f }) {
+			for(float lead : { 0.f, 0.1f, 0.3f, 0.7f }) {
+				for(float lag : { 0.f, 0.2f }) {
+					const auto turn = [=](float time) {
+						Turn now;
+						now.chest = angle * smoothStep((time - 1.f - lead) / duration);
+						const float looking = angle * smoothStep((time - 1.f) / duration);
+						now.head = now.chest + glm::clamp(looking - now.chest, -80.f, 80.f); // As far as the neck turns
+						now.sword = angle * smoothStep((time - 1.f - lead - lag) / duration);
+						return now;
+					};
+					check(turnWithShield(hz, 2.5f + lead + duration, turn, 0.f, angle) == 0.f,
+					      "turning to an enemy with the shield up must not stop all of a blow");
+				}
+			}
+		}
+	}
+	
+	for(float away : { 60.f, -75.f }) {
+		const auto look = [=](float time) {
+			Turn now;
+			now.head = away * (smoothStep((time - 1.f) / 0.2f) - smoothStep((time - 2.f) / 0.2f));
+			return now;
+		};
+		check(turnWithShield(hz, 3.5f, look, 0.f, 0.f) == 0.f,
+		      "looking around with the shield up must not stop all of a blow");
+		check(turnWithShield(hz, 3.5f, look, 2.5f, 0.f) > 0.2f,
+		      "a shield that is raised after looking around must stop all of a blow");
+	}
+	
+	// Raised after the turn, with the head still a little to the side
+	const auto turned = [](float time) {
+		Turn now;
+		now.chest = now.sword = 90.f * smoothStep((time - 1.f) / 0.35f);
+		now.head = now.chest + 20.f;
+		return now;
+	};
+	check(turnWithShield(hz, 3.f, turned, 1.4f, 90.f) > 0.2f,
+	      "a shield that is raised after a turn must stop all of a blow");
 	
 }
 
@@ -374,6 +516,7 @@ int main() {
 		testSpentMovement(hz);
 		testShield(hz);
 		testShieldMotion(hz);
+		testShieldTurn(hz);
 		testRiposte(hz);
 		testMeeting(hz);
 		testComing(hz);

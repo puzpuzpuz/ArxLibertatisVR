@@ -27,6 +27,7 @@
 #include <glm/glm.hpp>
 
 #include "math/Segment.h"
+#include "vr/VRSwing.h"
 
 namespace vr {
 
@@ -58,7 +59,7 @@ public:
 	 * hand is not faster than that
 	 */
 	static constexpr float StartSpeed = 1.f;
-	static constexpr float EndSpeed = 0.5f; //!< m/s of the tip below which the movement is over
+	static constexpr float EndSpeed = MovementEndSpeed; //!< m/s of the tip below which the movement is over
 	
 	/*!
 	 * Call it once per frame
@@ -164,12 +165,29 @@ inline bool isShieldTowards(const ShieldPose & shield, const glm::vec3 & target)
 	return glm::length(direction) >= 1.f && glm::dot(shield.face, glm::normalize(direction)) >= MinFacing;
 }
 
+//! Which way the player faces: horizontal directions in the world, of length 1
+struct Facing {
+	glm::vec3 chest = glm::vec3(0.f, 0.f, 1.f); //!< Estimated from the head and the hands, see BodyTracking
+	glm::vec3 head = glm::vec3(0.f, 0.f, 1.f);
+};
+
+//! From the world to a player who faces this way: x to the side, z forward
+inline glm::vec3 turnToFacing(const glm::vec3 & direction, const glm::vec3 & forward) {
+	return glm::vec3(direction.x * forward.z - direction.z * forward.x, direction.y,
+	                 direction.x * forward.x + direction.z * forward.z);
+}
+
 /*!
  * How the arm moved the shield in the last moments
  *
  * A shield that is held up all the time also comes between the player and an enemy when the player turns, or when the
  * enemy walks around the player. That is no raised shield, it would stop all of a blow without any timing. So the poses
  * are relative to the body of the player, and all of them are compared with where the enemy is when its blow lands.
+ *
+ * Nothing measures how far the body turned since then: the estimated chest comes up to half a second after a real turn,
+ * and the head turns before it, or only looks around. Compared with the chest alone, most turns with the shield up
+ * looked like raising it. So the shield was only down if it was down in all of these cases: the body turned as much as
+ * the chest, as much as the head, or from where the chest was to where the head is now, which has already arrived.
  */
 class ShieldMotion {
 	
@@ -177,12 +195,54 @@ public:
 	
 	static constexpr float Duration = 2.f; //!< s that are remembered, more than enough for ShieldTiming
 	
-	//! Call it once per frame with the pose, turned with the body
-	void add(float dt, const ShieldPose & pose) {
-		if(dt <= 0.f) {
+	//! Call it once per frame with the pose in the world
+	void add(float dt, const ShieldPose & pose, const Facing & facing) {
+		add({ dt, turn(pose, facing.chest), turn(pose, facing.head) });
+	}
+	
+	//! Instead of \ref add if the pose is not known in this frame: it stays where it was
+	void hold(float dt) {
+		if(!m_samples.empty()) {
+			add({ dt, m_samples.back().fromChest, m_samples.back().fromHead });
+		}
+	}
+	
+	void clear() { m_samples.clear(); }
+	
+	/*!
+	 * \param target The enemy, see isShieldTowards
+	 * \param facing Which way the player faces now
+	 * \return when the shield was raised towards an enemy that is there now
+	 */
+	[[nodiscard]] ShieldTiming getTiming(const glm::vec3 & target, const Facing & facing) const {
+		const glm::vec3 fromChest = turnToFacing(target, facing.chest);
+		const glm::vec3 fromHead = turnToFacing(target, facing.head);
+		ShieldTiming timing;
+		for(const Sample & sample : m_samples) {
+			timing.update(sample.duration, isShieldTowards(sample.fromChest, fromChest)
+			                               || isShieldTowards(sample.fromHead, fromHead)
+			                               || isShieldTowards(sample.fromChest, fromHead));
+		}
+		return timing;
+	}
+	
+private:
+	
+	struct Sample {
+		float duration;
+		ShieldPose fromChest;
+		ShieldPose fromHead;
+	};
+	
+	static ShieldPose turn(const ShieldPose & pose, const glm::vec3 & forward) {
+		return { turnToFacing(pose.center, forward), turnToFacing(pose.face, forward) };
+	}
+	
+	void add(const Sample & added) {
+		if(added.duration <= 0.f) {
 			return;
 		}
-		m_samples.push_back({ dt, pose });
+		m_samples.push_back(added);
 		float total = 0.f;
 		for(const Sample & sample : m_samples) {
 			total += sample.duration;
@@ -193,30 +253,6 @@ public:
 		}
 	}
 	
-	//! Instead of \ref add if the pose is not known in this frame: it stays where it was
-	void hold(float dt) {
-		if(!m_samples.empty()) {
-			add(dt, ShieldPose(m_samples.back().pose));
-		}
-	}
-	
-	void clear() { m_samples.clear(); }
-	
-	//! \return when the shield was raised towards an enemy that is there now, see isShieldTowards
-	[[nodiscard]] ShieldTiming getTiming(const glm::vec3 & target) const {
-		ShieldTiming timing;
-		for(const Sample & sample : m_samples) {
-			timing.update(sample.duration, isShieldTowards(sample.pose, target));
-		}
-		return timing;
-	}
-	
-private:
-	
-	struct Sample {
-		float duration;
-		ShieldPose pose;
-	};
 	std::deque<Sample> m_samples;
 	
 };

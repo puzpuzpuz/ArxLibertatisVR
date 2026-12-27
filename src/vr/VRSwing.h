@@ -34,6 +34,7 @@ const float SwingTurnRatio = 0.3f;   // of the peak speed: the turning point of 
 const float SwingTurnTime = 0.05f;   // s below the turning speed
 const float SwingBackCosine = -0.5f; // of the angle to the last hit from which the tip goes back (120 degrees)
 const float SwingSmoothTime = 0.016f; // s the measured speed is smoothed over
+constexpr float MovementEndSpeed = 0.5f; // m/s below which any movement of a weapon is over, not only a swing
 const float PunchFullSpeed = 3.5f;   // m/s for the full damage of a punch
 
 /*!
@@ -71,6 +72,7 @@ struct Swing {
 	bool hit = false;
 	bool hard = false; // Fast enough for wear and sounds on walls and objects
 	bool armed = false; // Weapons: the backswing was big enough to strike (see StrikeWindow)
+	bool parried = false; // Weapons: it parried a blow, see parry()
 	float slowTime = 0.f;
 	float peakSpeed = 0.f; // Of the current swing
 	float distance = 0.f;  // Travelled in the current swing
@@ -95,6 +97,7 @@ struct Swing {
 		hit = false;
 		hard = false;
 		armed = false;
+		parried = false;
 		slowTime = 0.f;
 		peakSpeed = speed;
 		distance = step;
@@ -105,16 +108,21 @@ struct Swing {
 	 * The weapon parried a blow while the tip moved like this: this movement hits no enemy anymore
 	 *
 	 * Also if it is not a swing yet: a slash parries as soon as it starts, and once it got faster it was a new swing that
-	 * could still hit.
+	 * could still hit. But only until the weapon rests: often it is already held in the way when the blades meet, and the
+	 * strike back right after that must hit.
 	 *
 	 * \return true if a swing starts with it
 	 */
 	bool parry(const glm::vec3 & motion) {
 		const bool starts = !active;
 		if(starts) {
+			if(speed < MovementEndSpeed) {
+				return false; // It is over
+			}
 			start(glm::length(motion));
 		}
 		strike(motion);
+		parried = true;
 		return starts;
 	}
 	
@@ -162,6 +170,11 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 	const bool turned = glm::dot(motion, swing.hitMotion) < SwingBackCosine * step * glm::length(swing.hitMotion);
 	if(turned && glm::dot(motion, swing.hitPosition - from) >= 0.f) {
 		swing.active = false;
+		return false;
+	}
+	
+	if(swing.parried && swing.speed < MovementEndSpeed) {
+		swing.active = false; // The riposte can follow at once
 		return false;
 	}
 	
