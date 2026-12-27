@@ -973,9 +973,13 @@ bool isVRBladeInNPC() {
 }
 
 #if ARX_HAVE_OPENXR
-//! \return true if the blade came this close to the line from a to b, between the last frame and this one
+/*!
+ * Did the blade come this close to the line from a to b, between the last frame and this one?
+ *
+ * \param closest The point of the line that it came close to first
+ */
 static bool passesLine(const Vec3f (&base)[2], const Vec3f (&tip)[2], const Vec3f & a, const Vec3f & b,
-                       float distance) {
+                       float distance, Vec3f & closest) {
 	
 	const float StepDistance = 4.f; // The blade is checked at least every 4 cm of its movement
 	float movement = std::max(glm::distance(base[0], base[1]), glm::distance(tip[0], tip[1]));
@@ -983,7 +987,6 @@ static bool passesLine(const Vec3f (&base)[2], const Vec3f (&tip)[2], const Vec3
 	for(int step = 0; step <= steps; step++) {
 		float t = float(step) / float(steps);
 		float s = 0.f;
-		Vec3f closest;
 		if(closestSegmentSegment(glm::mix(base[0], base[1], t), glm::mix(tip[0], tip[1], t), a, b, s, closest)
 		   <= square(distance)) {
 			return true;
@@ -994,10 +997,10 @@ static bool passesLine(const Vec3f (&base)[2], const Vec3f (&tip)[2], const Vec3
 }
 
 /*!
- * Does the raised shield of the player cover this point of the body, seen from the enemy?
+ * Does the raised shield of the player cover this point of the body or the head, seen from the enemy?
  *
  * Held still in front of the chest it takes about 9 of 10 blows like this (simulated), and 7 if only the blade itself
- * counts, see findEnemyBladeContact. Those at the head and past its sides hit.
+ * counts, see findEnemyBladeContact. Those over its edge, e.g. at the head, and past its sides hit.
  *
  * \param point In the world, moved to the shield if it is covered
  */
@@ -1066,8 +1069,9 @@ static EnemyBladeHit findEnemyBladeContact(const Entity & enemy, const Entity & 
 	
 	Vec3f eyes, neck;
 	if(getVRHeadLine(io, eyes, neck)
-	   && passesLine(base, tip, eyes, neck, vr::EnemyBlade::HeadRadius + vr::EnemyBlade::Radius)) {
-		return EnemyBladeHitHead;
+	   && passesLine(base, tip, eyes, neck, vr::EnemyBlade::HeadRadius + vr::EnemyBlade::Radius, contact.point)) {
+		// The head is hit from farther away than the shield, also behind a shield in front of the face
+		return (shield && isBehindShield(*shield, enemy, contact.point)) ? EnemyBladeHitShield : EnemyBladeHitHead;
 	}
 	
 	#else
