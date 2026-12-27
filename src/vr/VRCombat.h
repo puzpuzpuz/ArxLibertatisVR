@@ -106,6 +106,14 @@ void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices);
  */
 bool blockVRShieldHit(const Entity & attacker, float & damage);
 
+/*!
+ * Sound and pulse of the raised shield turning aside a blow that dealt no damage (missed on armor class): the blade
+ * hit the shield, so it should sound and feel like a block rather than armor
+ *
+ * \return true if the shield is raised towards the attacker
+ */
+bool deflectVRShieldHit(const Entity & attacker);
+
 //! Where the light of the torch held in a hand is (its flame), false if there is none (VR: the torch is held, see
 //! updateVRCombat; the game lights the player position)
 bool getVRTorchLight(Vec3f & position);

@@ -116,7 +116,9 @@ void HitStrengthGauge::updateRect(const Rectf & parent) {
 		m_rect.move(0.f, -45.f * m_scale); // Room for the round backing around it (see getVRHudAreas)
 	}
 	
-	m_hitRect = createChild(m_rect, Anchor_Center, m_hitSize * m_scale, Anchor_Center);
+	// Keep the Etheral Link flash inside the round backing of the VR strength panel (see toIconArea)
+	Vec2f hitSize = m_showsRecovery ? (m_hitSize * 0.85f) : m_hitSize;
+	m_hitRect = createChild(m_rect, Anchor_Center, hitSize * m_scale, Anchor_Center);
 }
 
 /*!
@@ -139,10 +141,11 @@ void HitStrengthGauge::update() {
 	
 	m_showsRecovery = getRecoveringStrength(m_strength);
 	if(m_showsRecovery) {
-		// Only while strength is missing, and for a moment when it is all back. The open inventory covers its place.
+		// Only while strength is missing, and for a moment when it is all back. The open inventory and the book cover its place.
 		const PlatformDuration ShowFull = 400ms;
 		m_fullTime = (m_strength < 1.f) ? 0 : std::min(m_fullTime + g_platformTime.lastFrameDuration(), ShowFull);
-		m_visible = m_fullTime < ShowFull && !(player.Interface & (INTER_INVENTORY | INTER_INVENTORYALL))
+		m_visible = m_fullTime < ShowFull
+		            && !(player.Interface & (INTER_INVENTORY | INTER_INVENTORYALL | INTER_PLAYERBOOK))
 		            && !cinematicBorder.isActive();
 	} else {
 		m_visible = (player.Interface & INTER_COMBATMODE) != 0;
@@ -1476,8 +1479,8 @@ void HudRoot::draw() {
 	const float ringMargin = panels ? 30.f * m_scale : 0.f;
 	const Rectf hidden(Vec2f(-10000.f), 0.f, 0.f);
 	
-	hitStrengthGauge.updateRect(Rectf(g_size));
 	hitStrengthGauge.update();
+	hitStrengthGauge.updateRect(Rectf(g_size));
 	
 	g_secondaryInventoryHud.updateFader();
 	g_secondaryInventoryHud.updateRect();

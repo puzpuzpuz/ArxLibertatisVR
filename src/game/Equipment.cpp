@@ -444,8 +444,13 @@ DamageType getDamageTypeFromWeaponMaterial(std::string_view material) noexcept {
 // VR: the last hit computed was taken by the player's shield
 static bool g_hitBlockedByShield = false;
 
+#if ARX_HAVE_OPENXR
 // VR: the blade of the enemy reached the player past the raised shield, which takes nothing of this hit
 static bool g_bladePassedShield = false;
+
+// VR: the blade of the enemy hit the player's raised shield (so a miss on armor class still sounds and feels like a block)
+static bool g_bladeHitShield = false;
+#endif
 
 bool g_vrMeleeHit = false;
 bool g_vrStrikeGlanced = false;
@@ -622,6 +627,10 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 			playGlanceSound(amat, wmat, pos, io_source);
 			return 0.f;
 		}
+	}
+	if(missed && io_target == entities.player() && g_bladeHitShield && deflectVRShieldHit(*io_source)) {
+		g_hitBlockedByShield = true;
+		return 0.f;
 	}
 	#endif
 	
@@ -877,7 +886,9 @@ bool findBladeContact(const Entity & target, const Vec3f (&base)[2], const Vec3f
 	Vec3f high = glm::max(glm::max(base[0], base[1]), glm::max(tip[0], tip[1])) + Vec3f(contactDistance);
 	std::vector<const EERIE_FACE *> faces;
 	for(const EERIE_FACE & face : target.obj->facelist) {
-		if((face.facetype & POLY_HIDE) || (ignored && (*ignored)[size_t(face.vid[0])])) {
+		if((face.facetype & POLY_HIDE)
+		   || (ignored && ((*ignored)[size_t(face.vid[0])] || (*ignored)[size_t(face.vid[1])]
+		                   || (*ignored)[size_t(face.vid[2])]))) {
 			continue;
 		}
 		const Vec3f & a = vertices[face.vid[0]].v;
@@ -1248,6 +1259,7 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 					Vec3f pos = target->obj->vertexWorldPositions[hitpoint].v;
 					
 					bool passedShield = false;
+					bool bladeHitShield = false;
 					if(enemyBlade && target == entities.player()) {
 						BladeContact contact;
 						const EnemyBladeHit bladeHit = findEnemyBladeContact(*io_source, *target, base, tip, contact);
@@ -1259,10 +1271,11 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						} else if(bladeHit == EnemyBladeHitShield) {
 							pos = contact.point;
 						} // Not at the head: the blood would be in the eyes
-						passedShield = (bladeHit != EnemyBladeHitShield);
+						bladeHitShield = (bladeHit == EnemyBladeHitShield);
+						passedShield = !bladeHitShield;
 						#if ARX_HAVE_OPENXR
 						if(!(flags & 1)) {
-							logVREnemyBlow(*io_source, (bladeHit == EnemyBladeHitShield) ? "hit the shield"
+							logVREnemyBlow(*io_source, bladeHitShield ? "hit the shield"
 							                           : (bladeHit == EnemyBladeHitHead) ? "hit the head" : "hit the body");
 						}
 						#endif
@@ -1283,9 +1296,17 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 						g_strikePitch = strikePitch;
 						g_strikeMotion = strikeMotion;
 						const bool glancedBefore = std::exchange(g_vrStrikeGlanced, false);
+						#if ARX_HAVE_OPENXR
 						g_bladePassedShield = passedShield;
+						g_bladeHitShield = bladeHitShield;
+						#else
+						ARX_UNUSED(passedShield), ARX_UNUSED(bladeHitShield);
+						#endif
 						dmgs = ARX_EQUIPMENT_ComputeDamages(io_source, target, ratioaim, &pos);
+						#if ARX_HAVE_OPENXR
 						g_bladePassedShield = false;
+						g_bladeHitShield = false;
+						#endif
 						glanced = g_vrStrikeGlanced;
 						g_vrStrikeGlanced = glanced || glancedBefore; // Also if the same swing then touches an object
 						g_strikePitch = -1.f;

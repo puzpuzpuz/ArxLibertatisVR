@@ -1164,8 +1164,7 @@ bool getVREnemyBladeSweep(const Entity & enemy, const Entity & weapon, Vec3f (&b
 }
 
 float getVRWeaponLength(const Entity & weapon) {
-	Vec3f base, tip;
-	return (weapon.obj && getWeaponLine(weapon, base, tip)) ? glm::distance(base, tip) : 0.f;
+	return weapon.obj ? getReach(*weapon.obj) * std::abs(weapon.scale) : 0.f;
 }
 
 void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices) {
@@ -1194,7 +1193,11 @@ bool getVRHeadLine(const Entity & io, Vec3f & eyes, Vec3f & neck) {
 	if(!group) {
 		return false;
 	}
-	neck = io.obj->vertexWorldPositions[io.obj->grouplist[group].origin].v;
+	const VertexId origin = io.obj->grouplist[group].origin;
+	if(size_t(origin) >= io.obj->vertexWorldPositions.size()) {
+		return false;
+	}
+	neck = io.obj->vertexWorldPositions[origin].v;
 	return true;
 }
 
@@ -1224,6 +1227,18 @@ Vec3f getMiddle(const EERIE_3DOBJ & obj) {
 		center += vertex.v;
 	}
 	return center / float(obj.vertexWorldPositions.size());
+}
+
+//! Sound and haptic pulse of an attacker's blow on the raised shield
+void playShieldImpact(const Entity & shield, const Entity & attacker, float pulseStrength) {
+	Material weapon = MATERIAL_FLESH; // Claws and fists
+	if(attacker.ioflags & IO_NPC) {
+		if(const Entity * weaponEntity = attacker._npcdata->weapon) {
+			weapon = weaponEntity->material;
+		}
+	}
+	ARX_SOUND_PlayCollision(shield.material, weapon, 1.f, 1.f, getMiddle(*shield.obj), nullptr);
+	g_vr->getInput().vibrate(getVRShieldHand(), pulseStrength, 0.15f);
 }
 
 } // anonymous namespace
@@ -1299,16 +1314,18 @@ bool blockVRShieldHit(const Entity & attacker, float & damage) {
 	damage -= blocked;
 
 	// The blow on the shield: its sound instead of flesh, a strong pulse, and wear
-	Material weapon = MATERIAL_FLESH; // Claws and fists
-	if(attacker.ioflags & IO_NPC) {
-		if(const Entity * weaponEntity = attacker._npcdata->weapon) {
-			weapon = weaponEntity->material;
-		}
-	}
-	ARX_SOUND_PlayCollision(shield->material, weapon, 1.f, 1.f, getMiddle(*shield->obj), nullptr);
-	g_vr->getInput().vibrate(getVRShieldHand(), 0.9f, 0.15f);
+	playShieldImpact(*shield, attacker, 0.9f);
 	ARX_DAMAGES_DurabilityLoss(shield, blocked * 0.1f);
 
+	return true;
+}
+
+bool deflectVRShieldHit(const Entity & attacker) {
+	Entity * shield = getVRRaisedShield(attacker);
+	if(!shield) {
+		return false;
+	}
+	playShieldImpact(*shield, attacker, 0.7f);
 	return true;
 }
 
