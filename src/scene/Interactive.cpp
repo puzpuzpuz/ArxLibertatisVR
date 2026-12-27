@@ -1510,6 +1510,7 @@ IO_NPCDATA::IO_NPCDATA()
 	, fDetect(0.f)
 	, cuts(0)
 	, m_magicalDamageTime(0)
+	, m_staggerTime(0)
 { }
 
 IO_NPCDATA::~IO_NPCDATA() {

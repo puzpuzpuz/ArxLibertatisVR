@@ -50,6 +50,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "ai/Paths.h"
 #include "core/GameTime.h"
 #include "game/EntityManager.h"
+#include "game/Equipment.h"
 #include "game/NPC.h"
 #include "graphics/data/Mesh.h"
 #include "io/resource/ResourcePath.h"
@@ -138,6 +139,17 @@ public:
 		if(!io.anims[num]) {
 			ScriptWarning << "animation " << anim << " not loaded";
 			return Failed;
+		}
+		
+		/*
+		 * VR: NPCs flinch at every light hit, and only now and then at heavy ones. They neither move nor attack during that,
+		 * and light swings follow each other so fast that they did not get to do anything else.
+		 */
+		if(g_vrMeleeHit && (io.ioflags & IO_NPC) && (num == ANIM_HIT_SHORT || num == ANIM_HIT1)) {
+			if(num == ANIM_HIT_SHORT && isNpcStaggered(io)) {
+				return Success;
+			}
+			io._npcdata->m_staggerTime = g_gameTime.now();
 		}
 		
 		forceAnim(io, io.anims[num]);

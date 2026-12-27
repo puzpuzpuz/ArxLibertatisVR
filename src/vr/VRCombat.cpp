@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <string_view>
+#include <vector>
 
 #include <boost/algorithm/string/predicate.hpp>
 
@@ -56,6 +57,7 @@
 #include "vr/VRBody.h"
 #include "vr/VRCamera.h"
 #include "vr/VRControls.h"
+#include "vr/VREnemyTiming.h"
 #include "vr/VRGrab.h"
 #include "vr/VRSwing.h"
 #include "vr/VRSystem.h"
@@ -71,6 +73,9 @@ const float StrikeContactSpeed = 2.f; // m/s
 vr::StrikeWindow g_strikeWindow;
 vr::PullBack g_pullBack;
 vr::StrikeRecovery g_recovery;
+std::vector<EntityHandle> g_struck; // What the current swing of the weapon hit, each target only once
+vr::NoticedStrike g_noticedStrike;  // What the enemies see of the strikes
+bool g_striking = false;            // The player strikes in this frame, with either hand
 XrTime g_poseTime = 0; // Of the controller poses in the last frame
 bool g_weaponWasDrawn = false; // In the last frame: the swings are those of the weapon tip, not of the fists
 EntityHandle g_drawnWeapon;    // Weapon tracked in the last frame
@@ -193,6 +198,7 @@ void resetSwings() {
 	}
 	g_strikeWindow.clear();
 	g_pullBack.release();
+	g_struck.clear();
 	g_bladeSweep = BladeSweep();
 }
 
@@ -278,6 +284,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		swing = Swing();
 		g_strikeWindow.clear();
 		g_pullBack.release();
+		g_struck.clear();
 		g_bladeSweep = BladeSweep();
 		return;
 	}
@@ -292,6 +299,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 	bool started = updateSwing(swing, tip, dt);
 	if(started) {
 		swing.armed = false;
+		g_struck.clear();
 		g_strikeWindow.clear(); // The strike before is no backswing for this one
 	}
 	if(g_pullBack.isStuck()) {
@@ -311,7 +319,9 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		}
 		swing.armed = true;
 		startStrike(io, type, hand);
+		ARX_PLAYER_Remove_Invisibility(); // Like the strikes of the game, also if it hits nothing
 	}
+	g_striking = true;
 	if(swing.speed < StrikeContactSpeed) {
 		return; // Slowing down at the end of the swing: touching, not hitting
 	}
@@ -324,11 +334,16 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 
 	player.m_strikeAimRatio = limitStrikeRatio(swing, vr::getStrikeRatio(swing, vr::getWeaponSwingScale(reach)));
 	// Damage once per swing, then only the effects (sparks, blood) like the game
-	if(ARX_EQUIPMENT_Strike_Check(&io, &weapon, player.m_strikeAimRatio, swing.hit ? 1 : 0) && !swing.hit) {
-		swing.hit = true;
+	const size_t struckBefore = g_struck.size();
+	const bool hit = ARX_EQUIPMENT_Strike_Check(&io, &weapon, player.m_strikeAimRatio, swing.hit ? 1 : 0, EntityHandle(),
+	                                            &g_struck);
+	if(hit && !swing.hit) {
+		swing.strike(motion);
 		g_pullBack.strike(motion);
 		g_recovery.strike(player.m_strikeAimRatio, getWeaponStrikeTime());
 		landStrike(io, hand);
+	} else if(g_struck.size() > struckBefore) {
+		swing.touch(motion); // An object: this swing can still hit an enemy, but slashing back is the next one
 	}
 
 }
@@ -352,6 +367,7 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 	if(entities.get(player.equiped[EQUIP_SLOT_WEAPON])) {
 		// The weapon is in its sheath: punch without its damage bonus (the game's punches use the full attack)
 		if(target && (target->ioflags & IO_NPC)) {
+			ARX_PLAYER_Remove_Invisibility();
 			Vec3f at = position;
 			ARX_EQUIPMENT_ComputeDamages(&io, target, getBareHandRatio() * ratio, &at);
 			hit = true;
@@ -361,11 +377,15 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 		 * The NPC hit, with where it was hit: tryToDoDamage gives no position, a part was cut off where the NPC stands
 		 * (a leg smashed by a punch at the head, user).
 		 */
+		ARX_PLAYER_Remove_Invisibility();
 		Vec3f at = position;
 		ARX_EQUIPMENT_ComputeDamages(&io, target, ratio, &at);
 		hit = true;
 	} else {
 		hit = tryToDoDamage(position, damage, 40.f, io, ratio);
+		if(hit) {
+			ARX_PLAYER_Remove_Invisibility();
+		}
 	}
 	g_playerPunching = false;
 	if(!hit) {
@@ -380,6 +400,11 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 	}
 	landStrike(io, hand);
 	return true;
+}
+
+//! Enemies react to swings of a hand that are as fast as a normal punch, not to every movement of it
+void noteBareStrike(const Swing & swing) {
+	g_striking = g_striking || (swing.active && swing.peakSpeed >= vr::PunchFullSpeed);
 }
 
 /*!
@@ -403,6 +428,7 @@ void updateHeldItemSwing(Entity & io, VRHand hand, Entity & item, float dt) {
 	if(updateSwing(swing, state.grip.position, dt)) {
 		startStrike(io, WEAPON_BARE, hand);
 	}
+	noteBareStrike(swing);
 	if(!swing.active || swing.hit || !touched) {
 		return;
 	}
@@ -474,6 +500,9 @@ void updateFistSwings(Entity & io, float dt) {
 			} else {
 				swing.hit = true; // No punch in this swing
 			}
+		}
+		if(free) {
+			noteBareStrike(swing);
 		}
 		if(!swing.active || swing.hit || !free) {
 			continue;
@@ -573,6 +602,7 @@ void shootArrow(Entity & io, const Vec3f & position, const Vec3f & direction, fl
 
 	dropArrow(io);
 
+	ARX_PLAYER_Remove_Invisibility();
 	SendIOScriptEvent(nullptr, &io, SM_STRIKE, "bow");
 	player.m_bowAimRatio = ratio;
 	player.m_strikeAimRatio = ratio;
@@ -983,6 +1013,8 @@ void updateMagicGlow(const Entity & io) {
 void resetVRCombatLevelState() {
 	g_archery = Archery();
 	g_recovery.reset();
+	g_struck.clear();
+	g_noticedStrike = vr::NoticedStrike();
 	g_weaponWasDrawn = false;
 	g_drawnWeapon = EntityHandle();
 	g_drawnHand = VRHandCount;
@@ -1040,6 +1072,10 @@ bool isVRMeleeActive() {
 	return isVRMotionControlled() && g_vr;
 }
 
+bool isVRStrikeNoticed() {
+	return isVRMeleeActive() && g_noticedStrike.isNoticed();
+}
+
 void logVRHit(const Entity & target, float ratio, float damage) {
 	
 	if(!isVRMeleeActive() || !(target.ioflags & IO_NPC)) {
@@ -1086,10 +1122,11 @@ bool blockVRShieldHit(const Entity & attacker, float & damage) {
 	   || shield->obj->vertexWorldPositions.size() != shield->obj->vertexlist.size()) {
 		return false;
 	}
-	// The shield is attached to the left forearm of the model, which the left controller moves
+	// The shield is attached to the forearm of the model, which the controller in that hand moves
+	const VRHand hand = getVRShieldHand();
 	Vec3f elbow, wrist, eyes;
 	glm::mat3x3 head;
-	if(!getVRForearm(VRHandLeft, elbow, wrist) || !getVRHeadPose(eyes, head)) {
+	if(!getVRForearm(hand, elbow, wrist) || !getVRHeadPose(eyes, head)) {
 		return false;
 	}
 
@@ -1137,7 +1174,7 @@ bool blockVRShieldHit(const Entity & attacker, float & damage) {
 		}
 	}
 	ARX_SOUND_PlayCollision(shield->material, weapon, 1.f, 1.f, center, nullptr);
-	g_vr->getInput().vibrate(VRHandLeft, 0.9f, 0.15f);
+	g_vr->getInput().vibrate(hand, 0.9f, 0.15f);
 	ARX_DAMAGES_DurabilityLoss(shield, blocked * 0.1f);
 
 	return true;
@@ -1260,10 +1297,10 @@ static float updatePoseTime() {
 	return (dt > 0.f && dt < 1.f) ? dt : 0.f;
 }
 
-void updateVRCombat() {
+//! The swings of this frame, dt is the time since the last controller poses (s)
+static void updateStrikes(float dt) {
 
 	Entity * io = entities.player();
-	float dt = g_vr ? updatePoseTime() : 0.f;
 	bool canFight = ARXmenu.mode() == Mode_InGame && !BLOCK_PLAYER_CONTROLS && player.lifePool.current > 0.f;
 	if(!isVRMotionControlled() || !g_vr || !io || !io->obj || !canFight) {
 		resetSwings();
@@ -1324,6 +1361,14 @@ void updateVRCombat() {
 		g_swings[otherHand] = Swing();
 	}
 
+}
+
+void updateVRCombat() {
+	float dt = g_vr ? updatePoseTime() : 0.f;
+	g_striking = false;
+	updateStrikes(dt);
+	g_noticedStrike.update(dt, g_striking,
+	                       g_weaponWasDrawn ? vr::StrikeRecovery::WeaponStrikeTime : vr::StrikeRecovery::PunchTime);
 }
 
 void hangVRTorchOnBelt() {

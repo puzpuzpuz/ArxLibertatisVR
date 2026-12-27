@@ -20,6 +20,7 @@
 #define ARX_VR_VRSWING_H
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 
 #include <glm/glm.hpp>
@@ -31,6 +32,8 @@ const float SwingEndSpeed = 0.8f;    // m/s
 const float SwingEndTime = 0.15f;    // s below the end speed
 const float SwingTurnRatio = 0.3f;   // of the peak speed: the turning point of quick strikes
 const float SwingTurnTime = 0.05f;   // s below the turning speed
+const float SwingBackCosine = -0.5f; // of the angle to the last hit from which the tip goes back (120 degrees)
+const float SwingSmoothTime = 0.016f; // s the measured speed is smoothed over
 const float PunchFullSpeed = 3.5f;   // m/s for the full damage of a punch
 
 /*!
@@ -71,6 +74,21 @@ struct Swing {
 	float slowTime = 0.f;
 	float peakSpeed = 0.f; // Of the current swing
 	float distance = 0.f;  // Travelled in the current swing
+	glm::vec3 hitMotion = glm::vec3(0.f); // Weapons: how the tip moved when it hit, zero before (see touch())
+	glm::vec3 hitPosition = glm::vec3(0.f); // Weapons: where the tip was then
+	
+	//! The current swing hit something while the tip moved like this: when it comes back, it is the next swing
+	void touch(const glm::vec3 & motion) {
+		hitMotion = motion;
+		hitPosition = previous;
+	}
+	
+	//! The same for an enemy, the only one this swing hits
+	void strike(const glm::vec3 & motion) {
+		hit = true;
+		touch(motion);
+	}
+	
 };
 
 /*!
@@ -87,9 +105,15 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 		return false;
 	}
 	
-	float step = glm::distance(position, swing.previous);
+	const glm::vec3 from = swing.previous;
+	const glm::vec3 motion = position - from;
+	const float step = glm::length(motion);
 	swing.previous = position;
-	swing.speed += (step / dt - swing.speed) * 0.5f; // A little smoothing against tracking jitter
+	/*
+	 * A little smoothing against tracking jitter, over the same time at any frame rate: with the same share of every frame
+	 * the same swing was slower, and so weaker, at a lower frame rate
+	 */
+	swing.speed += (step / dt - swing.speed) * (1.f - std::exp(-dt / SwingSmoothTime));
 	
 	if(!swing.active) {
 		if(swing.speed > SwingStartSpeed) {
@@ -99,8 +123,22 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 			swing.slowTime = 0.f;
 			swing.peakSpeed = swing.speed;
 			swing.distance = step;
+			swing.hitMotion = glm::vec3(0.f);
 			return true;
 		}
+		return false;
+	}
+	
+	/*
+	 * Slashing back and forth in a curve (a figure eight) the tip never slows down much, so only the first slash hit: the
+	 * swing also ends when the tip goes back after a hit. Pulling the weapon out does that too, see PullBack.
+	 *
+	 * The direction alone is not enough: in a wide sweep around the player it turns as far, but there the tip still moves
+	 * away from where it hit, and the sweep hit a second enemy as the next swing.
+	 */
+	const bool turned = glm::dot(motion, swing.hitMotion) < SwingBackCosine * step * glm::length(swing.hitMotion);
+	if(turned && glm::dot(motion, swing.hitPosition - from) >= 0.f) {
+		swing.active = false;
 		return false;
 	}
 	

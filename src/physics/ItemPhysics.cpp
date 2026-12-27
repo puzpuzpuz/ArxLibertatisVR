@@ -89,9 +89,6 @@ struct ItemBody {
 
 std::vector<ItemBody> g_items;
 
-//! When each NPC was last staggered by an item
-std::vector<std::pair<EntityHandle, GameInstant>> g_staggered;
-
 //! The size of an item model, computed once
 struct ItemSize {
 
@@ -137,9 +134,6 @@ constexpr float MaxMass = 20.f;
  */
 constexpr float StaggerMass = 15.f; // kg
 constexpr float StaggerSpeed = 4.f; // m/s
-
-//! An NPC is staggered at most once in this time
-constexpr GameDuration StaggerCooldown = 1500ms;
 
 [[nodiscard]] ItemBody * findItem(const Entity & entity) {
 	for(ItemBody & item : g_items) {
@@ -695,15 +689,8 @@ void placeParticles(Entity & entity) {
  */
 void staggerNpc(Entity & npc) {
 	
-	if(!(npc.ioflags & IO_NPC) || &npc == entities.player() || IsDeadNPC(npc)) {
+	if(!(npc.ioflags & IO_NPC) || &npc == entities.player() || IsDeadNPC(npc) || isNpcStaggered(npc)) {
 		return;
-	}
-	
-	GameInstant now = g_gameTime.now();
-	for(const auto & staggered : g_staggered) {
-		if(staggered.first == npc.index() && now - staggered.second < StaggerCooldown) {
-			return;
-		}
 	}
 	
 	ANIM_HANDLE * hit = npc.anims[ANIM_HIT1] ? npc.anims[ANIM_HIT1] : npc.anims[ANIM_HIT_SHORT];
@@ -721,10 +708,7 @@ void staggerNpc(Entity & npc) {
 	layer0.flags |= EA_FORCEPLAY;
 	CheckSetAnimOutOfTreatZone(&npc, layer0);
 	
-	g_staggered.erase(std::remove_if(g_staggered.begin(), g_staggered.end(), [&](const auto & staggered) {
-		return staggered.first == npc.index() || now - staggered.second >= StaggerCooldown;
-	}), g_staggered.end());
-	g_staggered.emplace_back(npc.index(), now);
+	npc._npcdata->m_staggerTime = g_gameTime.now();
 }
 
 void pushRestingItem(Entity & entity, const Vec3f & velocity);
@@ -1176,7 +1160,6 @@ void clearItemBodies() {
 	for(ItemPusher & pusher : g_pushers) {
 		removePusher(pusher);
 	}
-	g_staggered.clear();
 	g_itemSizes.clear();
 
 }

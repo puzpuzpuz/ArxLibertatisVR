@@ -222,6 +222,8 @@ struct IO_NPCDATA {
 	GameInstant m_magicalDamageTime;
 	math::Quantizer m_magicalDamageQuantizer;
 	
+	GameInstant m_staggerTime; //!< When it was staggered last, see \ref isNpcStaggered (not saved)
+	
 };
 
 const float ARX_NPC_AUDIBLE_VOLUME_MIN = 0.94f;
@@ -238,6 +240,12 @@ void ARX_NPC_Revive(Entity * io, bool init);
 bool ARX_NPC_SetStat(Entity & io, std::string_view statname, float value);
 bool ARX_NPC_LaunchPathfind(Entity * io, EntityHandle target);
 bool IsDeadNPC(const Entity & io);
+
+/*!
+ * \return true if the NPC was staggered less than 1.5 s ago: heavy items thrown at it, and light melee hits in VR, do not
+ *         stagger it again so soon. While staggered it neither moves nor attacks.
+ */
+[[nodiscard]] bool isNpcStaggered(const Entity & npc);
 
 void FaceTarget2(Entity * io);
 void ARX_NPC_Behaviour_Stack(Entity * io);

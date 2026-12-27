@@ -184,9 +184,11 @@ passage or right after arriving. Objects in your hands go into the inventory whe
 **Weapons.** Reach over a shoulder and press the grip to draw your weapon into that hand. Swing to strike: faster, wider
 swings hit harder. A heavy hit takes strength, which comes back in about three seconds (longer with two-handed weapons,
 about one second for punches): until then your hits are weaker, however hard you swing. A normal punch does the full
-damage of the original game, a light one less. A shield held up towards an attacker blocks part of the hit (the
-Defense skill helps; VR settings → Physical shield block). How you hold the weapon and put it away depends on VR settings
-→ Weapon auto-hold:
+damage of the original game, a light one less. One swing hits one enemy, the first one the blade touches, and slashing back
+is the next swing. Doors and other objects are damaged once per swing. Enemies try to dodge your strikes, and attacking ends
+the Invisibility spell, like in the original game. A shield is on the arm opposite the main hand. Held up towards an
+attacker it blocks part of the hit (the Defense skill helps; VR settings → Physical shield block). How you hold the weapon
+and put it away depends on VR settings → Weapon auto-hold:
 
 - **Off (default on Quest):** the weapon (or bow) is only in your hand while you keep the grip pressed. Letting go puts
   it away at once, wherever your hand is; bringing it over the shoulder does not. To cast a spell with that hand (also

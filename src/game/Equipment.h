@@ -49,6 +49,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #include <stddef.h>
 #include <string_view>
+#include <vector>
 
 #include "game/Item.h"
 #include "math/Types.h"
@@ -121,14 +122,35 @@ float getEquipmentBaseModifier(EquipmentModifierType modifier, bool relative = f
  */
 float getEquipmentModifier(EquipmentModifierType modifier, float baseval);
 
-bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ratioaim, long flags, EntityHandle targ = EntityHandle());
+/*!
+ * Check what a weapon touches in this frame of a strike, and deal its damage
+ *
+ * \param flags  1 for the effects only (blood, sparks)
+ * \param struck VR: what this swing hit so far, updated: it damages each target once, and only one NPC, the first one the
+ *               blade touches. nullptr for the strikes of the game, which damage all targets in every frame.
+ *
+ * \return true if an NPC was damaged
+ */
+bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ratioaim, long flags,
+                                EntityHandle targ = EntityHandle(), std::vector<EntityHandle> * struck = nullptr);
 //! \return true if the blade of the weapon held in VR touches an NPC (always false without VR)
 [[nodiscard]] bool isVRBladeInNPC();
 void ARX_EQUIPMENT_RecreatePlayerMesh();
 Entity * getWeapon(Entity & entity) noexcept;
 std::string_view getWeaponMaterial(Entity & entity) noexcept;
 DamageType getDamageTypeFromWeaponMaterial(std::string_view material) noexcept;
+/*!
+ * Compute and deal the damage of a melee hit
+ *
+ * \param pos Where it hit, if known: limbs are cut off there, and in VR its sound comes from there
+ */
 float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float ratioaim, Vec3f * pos = nullptr);
+
+/*!
+ * VR: a melee hit of the player is being dealt to an NPC while this is set: light hits stagger it only now and then (see
+ * the script command forceanim)
+ */
+extern bool g_vrMeleeHit;
  
 void ARX_EQUIPMENT_IdentifyAll();
 

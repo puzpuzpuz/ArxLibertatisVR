@@ -94,6 +94,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "graphics/data/TextureContainer.h"
 #include "graphics/data/Mesh.h"
 #include "graphics/data/MeshManipulation.h"
+#include "graphics/effects/Decal.h"
 #include "graphics/particle/ParticleEffects.h"
 #include "graphics/particle/MagicFlare.h"
 
@@ -101,6 +102,7 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 
 #include "math/Angle.h"
 #include "math/Random.h"
+#include "math/RandomVector.h"
 #include "math/Vector.h"
 
 #include "physics/CollisionShapes.h"
@@ -120,6 +122,13 @@ ZeniMax Media Inc., Suite 120, Rockville, Maryland 20850 USA.
 #include "script/Script.h"
 
 #include "util/Cast.h"
+
+#include "Configure.h"
+
+#if ARX_HAVE_OPENXR
+#include "vr/VRCombat.h"
+#include "vr/VREnemyTiming.h"
+#endif
 
 
 void CheckNPCEx(Entity & io);
@@ -151,6 +160,29 @@ static void changeAnimation(Entity * entity, AnimationNumber anim,
 static void setAnimation(Entity * entity, AnimationNumber anim,
                          AnimUseType flags = 0, bool startAtBeginning = false) {
 	setAnimation(entity, entity->anims[anim], flags, startAtBeginning);
+}
+
+//! \return true if VR handles the combat of the player (always false without VR)
+static bool isPlayerFightingInVR() {
+	#if ARX_HAVE_OPENXR
+	return isVRMeleeActive();
+	#else
+	return false;
+	#endif
+}
+
+/*!
+ * Decide if something happens in this frame that has this chance in every frame
+ *
+ * VR: the chance is for the time of a frame of the game instead, see vr::getFrameChance
+ */
+static bool happensInFrame(float chance) {
+	#if ARX_HAVE_OPENXR
+	if(isPlayerFightingInVR()) {
+		chance = vr::getFrameChance(chance, g_framedelay * 0.001f);
+	}
+	#endif
+	return Random::getf() > 1.f - chance;
 }
 
 static void CheckHit(Entity * source, float ratioaim) {
@@ -191,6 +223,7 @@ static void CheckHit(Entity * source, float ratioaim) {
 	float dist_limit = source->_npcdata->reach + source->physics.cyl.radius;
 	long count = 0;
 	float mindist = std::numeric_limits<float>::max();
+	Vec3f nearest = target->pos;
 	
 	for(const EERIE_VERTEX & vertex : target->obj->vertexWorldPositions | boost::adaptors::strided(2)) {
 		float dist = fdist(pos, vertex.v);
@@ -198,6 +231,7 @@ static void CheckHit(Entity * source, float ratioaim) {
 			count++;
 			if(dist < mindist) {
 				mindist = dist;
+				nearest = vertex.v;
 			}
 		}
 	}
@@ -206,7 +240,8 @@ static void CheckHit(Entity * source, float ratioaim) {
 	
 	if(target->ioflags & IO_NPC) {
 		if(mindist <= dist_limit) {
-			ARX_EQUIPMENT_ComputeDamages(source, target, ratioaim);
+			// Only the player: the position is also where a limb of an NPC is cut off
+			ARX_EQUIPMENT_ComputeDamages(source, target, ratioaim, (target == entities.player()) ? &nearest : nullptr);
 		}
 	} else if(target->ioflags & IO_FIX) {
 		if(mindist <= 120.f) {
@@ -1213,8 +1248,27 @@ bool IsDeadNPC(const Entity & io) {
 	return false;
 }
 
+bool isNpcStaggered(const Entity & npc) {
+	
+	const GameDuration StaggerCooldown = 1500ms;
+	
+	if(!(npc.ioflags & IO_NPC) || npc._npcdata->m_staggerTime == 0) {
+		return false;
+	}
+	
+	// Not before it: loading a save turns the game time back
+	GameDuration elapsed = g_gameTime.now() - npc._npcdata->m_staggerTime;
+	return elapsed >= 0 && elapsed < StaggerCooldown;
+}
+
 //! Checks if Player is currently striking.
 static bool IsPlayerStriking() {
+	
+	#if ARX_HAVE_OPENXR
+	if(isPlayerFightingInVR()) {
+		return isVRStrikeNoticed(); // The strike animations below are not played
+	}
+	#endif
 	
 	arx_assert(entities.player());
 	Entity * io = entities.player();
@@ -1453,15 +1507,49 @@ static void TryAndCheckAnim(Entity * io, long animnum, long layerIndex) {
 	}
 }
 
+/*!
+ * End the current animation of an NPC that tries to dodge or to step aside
+ *
+ * Not in VR: changeAnimation does this for a step that starts. Without one (no such animations, or no room) it restarts
+ * the blending from the last pose each time, and the NPC freezes for as long as it keeps trying.
+ */
+static void finishAnimBeforeEvading(Entity * io) {
+	if(!isPlayerFightingInVR()) {
+		AcquireLastAnim(io);
+		FinishAnim(io, io->animlayer[0].cur_anim);
+	}
+}
+
 // Define Time of Strike Damage
 static const float STRIKE_MUL = 0.25f;
 static const float STRIKE_MUL2 = 0.8f;
 static const float STRIKE_DISTANCE = 220.f;
 
+/*!
+ * Decide if an NPC that is winding up (since aiming_start) strikes now: after its aim time, or at random from half of it
+ *
+ * \param tdist The squared distance to its target
+ */
+static bool shouldReleaseStrike(IO_NPCDATA & npc, float tdist) {
+	
+	const GameInstant now = g_gameTime.now();
+	const bool inReach = tdist < square(STRIKE_DISTANCE);
+	
+	/*
+	 * VR: the windup is held while the target is out of reach. It went on, so an enemy that came closer, or that the
+	 * player stepped towards, struck at once without any warning.
+	 */
+	if(!inReach && isPlayerFightingInVR()) {
+		npc.aiming_start = std::max(npc.aiming_start, now - npc.aimtime / 2);
+	}
+	
+	GameDuration elapsed = now - npc.aiming_start;
+	return (elapsed > npc.aimtime || (elapsed * 2 > npc.aimtime && happensInFrame(0.1f))) && inReach;
+}
+
 //! Main animations management
 static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	
-	const AnimLayer & layer0 = io->animlayer[0];
 	AnimLayer & layer1 = io->animlayer[1];
 	
 	float tdist = std::numeric_limits<float>::max();
@@ -1481,7 +1569,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	// Manage combat movement
 	
 	if((io->_npcdata->behavior & BEHAVIOUR_FIGHT) && tdist <= square(TOLERANCE + 10)
-	   && (tdist <= square(TOLERANCE - 20) || Random::getf() > 0.97f)
+	   && (tdist <= square(TOLERANCE - 20) || happensInFrame(0.03f))
 	   && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT)) {
 		// Evade during combat
 		
@@ -1496,11 +1584,10 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 		
 	} else if(((io->_npcdata->behavior & (BEHAVIOUR_MAGIC | BEHAVIOUR_DISTANT))
 	           || io->spellcast_data.castingspell != SPELL_NONE)
-	          && Random::getf() > 0.85f && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT) ) {
+	          && happensInFrame(0.15f) && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT) ) {
 		// Evade while (not) casting
 		
-		AcquireLastAnim(io);
-		FinishAnim(io, layer0.cur_anim);
+		finishAnimBeforeEvading(io);
 		float r = (tdist < square(340)) ? 0.f : Random::getf();
 		if(r < 0.33f) {
 			TryAndCheckAnim(io, ANIM_FIGHT_WALK_BACKWARD, 0);
@@ -1513,8 +1600,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	}
 	
 	if(IsPlayerStriking() && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT)) {
-		AcquireLastAnim(io);
-		FinishAnim(io, layer0.cur_anim);
+		finishAnimBeforeEvading(io);
 		float r = Random::getf();
 		if(r < 0.2f) {
 			TryAndCheckAnim(io, ANIM_FIGHT_WALK_BACKWARD, 0);
@@ -1582,10 +1668,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 				
 			} else if(isCurrentAnimation(io, 1, cycle)) {
 				
-				GameDuration elapsed = g_gameTime.now() - io->_npcdata->aiming_start;
-				GameDuration aimtime = io->_npcdata->aimtime;
-				if((elapsed > aimtime || (elapsed * 2 > aimtime && Random::getf() > 0.9f))
-				    && tdist < square(STRIKE_DISTANCE)) {
+				if(shouldReleaseStrike(*io->_npcdata, tdist)) {
 					changeAnimation(io, 1, strike);
 					SendIOScriptEvent(nullptr, io, SM_STRIKE, "bare");
 				}
@@ -1681,10 +1764,7 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 					
 				} else if(isCurrentAnimation(io, 1, cycle)) {
 					
-					GameDuration elapsed = g_gameTime.now() - io->_npcdata->aiming_start;
-					GameDuration aimtime = io->_npcdata->aimtime;
-					if((elapsed > aimtime || (elapsed * 2 > aimtime && Random::getf() > 0.9f))
-					   && tdist < square(STRIKE_DISTANCE)) {
+					if(shouldReleaseStrike(*io->_npcdata, tdist)) {
 						changeAnimation(io, 1, strike);
 						if(io->_npcdata->weapontype & OBJECT_TYPE_1H) {
 							SendIOScriptEvent(nullptr, io, SM_STRIKE, "1h");
