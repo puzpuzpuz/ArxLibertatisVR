@@ -1587,8 +1587,14 @@ static void ARX_NPC_Manage_Anims(Entity * io, float TOLERANCE) {
 	}
 	
 	if(IsPlayerStriking() && isCurrentAnimation(io, 0, ANIM_FIGHT_WAIT)) {
-		AcquireLastAnim(io);
-		FinishAnim(io, layer0.cur_anim);
+		/*
+		 * Not in VR: changeAnimation does this for a dodge that starts. Without one (no such animations, or no room) it
+		 * restarts the blending from the last pose in every frame, and the enemy freezes for as long as it notices the strike.
+		 */
+		if(!isPlayerFightingInVR()) {
+			AcquireLastAnim(io);
+			FinishAnim(io, layer0.cur_anim);
+		}
 		float r = Random::getf();
 		if(r < 0.2f) {
 			TryAndCheckAnim(io, ANIM_FIGHT_WALK_BACKWARD, 0);

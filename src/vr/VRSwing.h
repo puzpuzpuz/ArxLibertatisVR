@@ -74,12 +74,19 @@ struct Swing {
 	float slowTime = 0.f;
 	float peakSpeed = 0.f; // Of the current swing
 	float distance = 0.f;  // Travelled in the current swing
-	glm::vec3 hitMotion = glm::vec3(0.f); // Weapons: how the tip moved when it hit, zero before (see strike())
+	glm::vec3 hitMotion = glm::vec3(0.f); // Weapons: how the tip moved when it hit, zero before (see touch())
+	glm::vec3 hitPosition = glm::vec3(0.f); // Weapons: where the tip was then
 	
-	//! The current swing hit an enemy while the tip moved like this: when it comes back, it is the next swing
+	//! The current swing hit something while the tip moved like this: when it comes back, it is the next swing
+	void touch(const glm::vec3 & motion) {
+		hitMotion = motion;
+		hitPosition = previous;
+	}
+	
+	//! The same for an enemy, the only one this swing hits
 	void strike(const glm::vec3 & motion) {
 		hit = true;
-		hitMotion = motion;
+		touch(motion);
 	}
 	
 };
@@ -98,7 +105,8 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 		return false;
 	}
 	
-	const glm::vec3 motion = position - swing.previous;
+	const glm::vec3 from = swing.previous;
+	const glm::vec3 motion = position - from;
 	const float step = glm::length(motion);
 	swing.previous = position;
 	/*
@@ -124,8 +132,12 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 	/*
 	 * Slashing back and forth in a curve (a figure eight) the tip never slows down much, so only the first slash hit: the
 	 * swing also ends when the tip goes back after a hit. Pulling the weapon out does that too, see PullBack.
+	 *
+	 * The direction alone is not enough: in a wide sweep around the player it turns as far, but there the tip still moves
+	 * away from where it hit, and the sweep hit a second enemy as the next swing.
 	 */
-	if(glm::dot(motion, swing.hitMotion) < SwingBackCosine * step * glm::length(swing.hitMotion)) {
+	const bool turned = glm::dot(motion, swing.hitMotion) < SwingBackCosine * step * glm::length(swing.hitMotion);
+	if(turned && glm::dot(motion, swing.hitPosition - from) >= 0.f) {
 		swing.active = false;
 		return false;
 	}

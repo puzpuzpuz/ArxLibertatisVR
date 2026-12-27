@@ -342,7 +342,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		g_recovery.strike(player.m_strikeAimRatio, getWeaponStrikeTime());
 		landStrike(io, hand);
 	} else if(g_struck.size() > struckBefore) {
-		swing.hitMotion = motion; // An object: this swing can still hit an enemy, but slashing back is the next one
+		swing.touch(motion); // An object: this swing can still hit an enemy, but slashing back is the next one
 	}
 
 }

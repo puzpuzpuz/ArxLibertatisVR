@@ -152,6 +152,35 @@ std::vector<Hit> slash(int slashes, float duration, float height, float length, 
 }
 
 /*!
+ * Swings the weapon around the player at an even speed, from 0 degrees, past enemies 0.4 m wide
+ *
+ * \param radius   Of the circle the tip draws (m)
+ * \param angle    How far it goes (degrees)
+ * \param duration For that (s)
+ * \param enemies  Where they are (degrees), again after each full circle
+ */
+std::vector<Hit> sweep(float radius, float angle, float duration, const std::vector<float> & enemies, int hz) {
+	
+	const float dt = 1.f / float(hz);
+	const float halfWidth = 0.2f / radius * 180.f / Pi;
+	Weapon weapon(0.53f, vr::StrikeRecovery::WeaponStrikeTime + 1.5f);
+	float previous = 0.f;
+	for(float time = 0.f; time <= duration; time += dt) {
+		const float now = angle * time / duration;
+		bool touching = false;
+		for(float enemy : enemies) {
+			for(float at = enemy; at - halfWidth < angle; at += 360.f) {
+				touching = touching || (previous < at + halfWidth && now > at - halfWidth);
+			}
+		}
+		const float a = now * Pi / 180.f;
+		weapon.move(glm::vec3(-radius * std::cos(a), 0.f, -radius * std::sin(a)), touching, dt);
+		previous = now;
+	}
+	return weapon.hits;
+}
+
+/*!
  * One swing of the tip, seen by the game at this frame rate
  *
  * \param phase When the first frame is, as a part of a frame: from 0 to 1
@@ -289,9 +318,29 @@ int main() {
 		
 		// Slashing back and forth without a break: every slash hits, along a line and in a curve
 		for(float duration : { 0.25f, 0.3f, 0.4f, 0.5f }) {
-			for(float height : { 0.f, 0.05f, 0.1f, 0.2f, 0.3f }) {
+			for(float height : { 0.f, 0.05f, 0.1f, 0.2f, 0.3f, 0.5f }) {
 				hits = slash(10, duration, height, ShortSword, FullTime, hz);
 				check(hits.size() == 10, "every slash back and forth must hit");
+			}
+		}
+		
+		// One wide sweep around the player is one swing, also if it turns far after the hit: it hits only the first enemy
+		for(float radius : { 0.7f, 0.95f, 1.2f }) {
+			for(float duration : { 0.25f, 0.3f, 0.35f }) {
+				for(float first : { 40.f, 60.f, 90.f }) {
+					for(float second : { 130.f, 150.f, 170.f }) {
+						hits = sweep(radius, 180.f, duration, { first, second }, hz);
+						check(hits.size() == 1, "a wide sweep must hit only one enemy");
+					}
+				}
+			}
+		}
+		
+		// Swinging the weapon round and round hits once each time it comes around
+		for(float radius : { 0.5f, 0.7f, 0.95f }) {
+			for(float duration : { 0.4f, 0.5f }) {
+				hits = sweep(radius, 5.f * 360.f, 5.f * duration, { 90.f }, hz);
+				check(hits.size() == 5, "every full circle must hit");
 			}
 		}
 		
