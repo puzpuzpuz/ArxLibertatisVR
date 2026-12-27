@@ -367,6 +367,7 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 	if(entities.get(player.equiped[EQUIP_SLOT_WEAPON])) {
 		// The weapon is in its sheath: punch without its damage bonus (the game's punches use the full attack)
 		if(target && (target->ioflags & IO_NPC)) {
+			ARX_PLAYER_Remove_Invisibility();
 			Vec3f at = position;
 			ARX_EQUIPMENT_ComputeDamages(&io, target, getBareHandRatio() * ratio, &at);
 			hit = true;
@@ -376,17 +377,20 @@ bool landPunch(Entity & io, VRHand hand, Swing & swing, Entity * target, const V
 		 * The NPC hit, with where it was hit: tryToDoDamage gives no position, a part was cut off where the NPC stands
 		 * (a leg smashed by a punch at the head, user).
 		 */
+		ARX_PLAYER_Remove_Invisibility();
 		Vec3f at = position;
 		ARX_EQUIPMENT_ComputeDamages(&io, target, ratio, &at);
 		hit = true;
 	} else {
 		hit = tryToDoDamage(position, damage, 40.f, io, ratio);
+		if(hit) {
+			ARX_PLAYER_Remove_Invisibility();
+		}
 	}
 	g_playerPunching = false;
 	if(!hit) {
 		return false;
 	}
-	ARX_PLAYER_Remove_Invisibility();
 
 	swing.hit = true;
 	g_recovery.strike(ratio, vr::StrikeRecovery::PunchTime);

@@ -1403,6 +1403,8 @@ ShieldContact g_bladeShieldContact;
 Vec3f g_shieldPush = Vec3f(0.f);
 //! The push of the shield (the wrist below it) away from the weapon in the other hand, smoothed
 Vec3f g_shieldMoved = Vec3f(0.f);
+//! The arm the shield was drawn on last frame (resets shield contact when handedness changes)
+VRHand g_shieldHand = VRHandCount;
 
 void collideHandsWithWeapons(const VRPose (& grips)[VRHandCount], const bool (& weapons)[VRHandCount],
                              Vec3f (& push)[VRHandCount]) {
@@ -1410,7 +1412,13 @@ void collideHandsWithWeapons(const VRPose (& grips)[VRHandCount], const bool (& 
 	// The shield on the forearm, where it is now (see getShieldPush)
 	const VRHand shieldHand = getVRShieldHand();
 	ShieldShape shield;
-	{
+	if(shieldHand != g_shieldHand) {
+		g_shieldHand = shieldHand;
+		g_handShieldContact = ShieldContact();
+		g_bladeShieldContact = ShieldContact();
+		g_shieldPush = Vec3f(0.f);
+		g_shieldMoved = Vec3f(0.f);
+	} else {
 		Vec3f wrist;
 		glm::quat orientation;
 		if(getWristTarget(grips[shieldHand], wrist, orientation)) {
