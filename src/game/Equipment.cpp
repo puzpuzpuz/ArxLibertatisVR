@@ -657,7 +657,7 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 	bool blocked = false;
 	#if ARX_HAVE_OPENXR
 	if(io_target == entities.player()) {
-		dmgs = getVRGuardedDamage(*io_source, dmgs);
+		guardVRHit(*io_source, dmgs); // VR: the weapon held in its way takes a part of the hit
 		// VR: a shield held up towards the attacker blocks part of the hit (optional)
 		blocked = !g_bladePassedShield && blockVRShieldHit(*io_source, dmgs, position);
 	}

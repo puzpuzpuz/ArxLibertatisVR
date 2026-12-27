@@ -210,7 +210,8 @@ once, and the gauge flashes blue for a second: a hit in this time (a riposte) al
 critical one. A weapon that is only held in the way takes a smaller part of the damage than a shield, with a dull thud.
 Waving it around does not parry: wait more than half a second between two tries. A blade that already went past you is
 no longer in the way, so you can strike back right after you avoided a blow. Trolls, golems and other large creatures
-lose the blow, but do not reel back.
+lose the blow, but do not reel back. A blow that you stop can wear the weapon or the shield a little, one that hits
+you can wear everything you have equipped.
 
 **Bow.** Draw the bow over a shoulder like a weapon. Bring the other hand near the bow to nock an arrow, press its
 trigger to take the string, pull back and let go.

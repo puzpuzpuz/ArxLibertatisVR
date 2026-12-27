@@ -1414,6 +1414,21 @@ void showClash(const Entity & attacker, std::string_view material, const Vec3f &
 	
 }
 
+/*!
+ * A blow that was stopped in time wears the weapon or the shield that stopped it
+ *
+ * As much as if the blow had hit the player, see ARX_DAMAGES_DamagePlayerEquipment. But that would wear everything the
+ * player has equipped, so stopping it is the best way to save it. Without any wear nothing would ever have to be
+ * repaired by a player who stops every blow.
+ *
+ * The item can break and be gone after this: do it last.
+ */
+void wearByStoppedBlow(Entity & item, const Entity & attacker) {
+	const float AverageDamage = 0.75f; // Of the random part, see ARX_EQUIPMENT_ComputeDamages
+	const float damage = attacker._npcdata->damages * AverageDamage;
+	ARX_DAMAGES_DurabilityCheck(&item, std::min(damage * 0.05f, 1.f));
+}
+
 //! The blow of an enemy was stopped in time: the next hit can be the strongest one at once, and is a critical one
 void startRiposte() {
 	g_recovery.reset();
@@ -1439,7 +1454,7 @@ void showShieldClash(const Entity & attacker, const Entity & shield, const Vec3f
 bool parryVRBlow(const Entity & enemy, const Entity & weapon) {
 	
 	Vec3f base[2], tip[2], enemyBase[2], enemyTip[2], position;
-	const Entity * held = entities.get(player.equiped[EQUIP_SLOT_WEAPON]);
+	Entity * held = entities.get(player.equiped[EQUIP_SLOT_WEAPON]);
 	if(!isVRModernMelee() || !held || !getVRBladeSweep(base, tip)
 	   || !getVREnemyBladeSweep(enemy, weapon, enemyBase, enemyTip)
 	   || !vr::findBladeMeeting(base, tip, enemyBase, enemyTip, vr::ParryDistance, position)) {
@@ -1463,7 +1478,7 @@ bool parryVRBlow(const Entity & enemy, const Entity & weapon) {
 			vibrateWeapon(0.4f, 0.15f);
 			logVREnemyBlow(enemy, "met the weapon", g_parryTiming.getTime());
 		}
-		return false; // It goes on, see getVRGuardedDamage
+		return false; // It goes on, see guardVRHit
 	}
 	
 	showClash(enemy, getClashMaterial(held), position, true);
@@ -1477,17 +1492,26 @@ bool parryVRBlow(const Entity & enemy, const Entity & weapon) {
 		g_strikeWindow.clear();
 	}
 	startRiposte();
+	wearByStoppedBlow(*held, enemy);
 	
 	return true;
 }
 
-float getVRGuardedDamage(const Entity & attacker, float damage) {
+void guardVRHit(const Entity & attacker, float & damage) {
 	
 	if(!isVRModernMelee() || !getWeaponOf(attacker) || !getAttacker(attacker).guarded) {
-		return damage;
+		return;
 	}
 	
-	return damage * (1.f - vr::WeaponGuardShare);
+	const float taken = damage * vr::WeaponGuardShare;
+	damage -= taken;
+	
+	// Worn like a shield, see blockVRShieldHit
+	Entity * weapon = entities.get(player.equiped[EQUIP_SLOT_WEAPON]);
+	if(weapon && !weapon->isInvulnerable()) {
+		ARX_DAMAGES_DurabilityLoss(weapon, taken * 0.1f);
+	}
+	
 }
 
 bool stopVRBlowWithShield(const Entity & attacker, const Vec3f * position) {
@@ -1496,7 +1520,7 @@ bool stopVRBlowWithShield(const Entity & attacker, const Vec3f * position) {
 		return false;
 	}
 	
-	const Entity * shield = getVRRaisedShield(attacker);
+	Entity * shield = getVRRaisedShield(attacker);
 	if(!shield) {
 		return false;
 	}
@@ -1508,6 +1532,7 @@ bool stopVRBlowWithShield(const Entity & attacker, const Vec3f * position) {
 	showShieldClash(attacker, *shield, position, true);
 	logVREnemyBlow(attacker, "was blocked in time", timing.getTime());
 	startRiposte();
+	wearByStoppedBlow(*shield, attacker);
 	
 	return true;
 }
