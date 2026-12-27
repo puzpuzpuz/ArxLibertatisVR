@@ -592,7 +592,7 @@ static Vec4f previousClipPosition(const EERIE_3DOBJ * eobj, VertexId vertex) {
 	return eobj->vertexPreviousClipPositions[vertex];
 }
 
-// Set while drawing an object mirrored (negative scale, see g_playerLinkedTransformHook): its faces turn the other way
+// Set while drawing an object mirrored (negative scale, see g_playerLinkedTransformHook): its faces and normals turn the other way
 static bool s_drawMirrored = false;
 
 static bool CullFace(const EERIE_3DOBJ * eobj, const EERIE_FACE & face) {
@@ -815,6 +815,9 @@ void DrawEERIEInter_Render(EERIE_3DOBJ * eobj, const TransformInfo & t, Entity *
 			Vec3f normal = t.rotation * (useFaceNormal ? face.norm : eobj->vertexlist[face.vid[n]].norm);
 			if(level > 0) {
 				normal = meshSmoothingNormal(*eobj, face.vid[n].handleData());
+			}
+			if(s_drawMirrored) {
+				normal = -normal;
 			}
 			float diffuse = useFaceNormal ? 0.5f : 1.f;
 			

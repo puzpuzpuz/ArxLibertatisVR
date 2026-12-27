@@ -635,6 +635,8 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 			io_target->forcedmove += ppos * -dmgs;
 			
 			Vec3f * targetPosition = position ? position : &io_target->pos;
+			const bool previousVrMeleeHit = g_vrMeleeHit;
+			g_vrMeleeHit = false;
 			#if ARX_HAVE_OPENXR
 			if(io_source == entities.player()) {
 				logVRHit(*io_target, ratioaim, dmgs); // Before the damage: a script can destroy the dead NPC
@@ -642,7 +644,7 @@ float ARX_EQUIPMENT_ComputeDamages(Entity * io_source, Entity * io_target, float
 			}
 			#endif
 			damageNpc(*io_target, dmgs, io_source, nullptr, type, targetPosition);
-			g_vrMeleeHit = false;
+			g_vrMeleeHit = previousVrMeleeHit;
 		}
 	}
 	
@@ -951,7 +953,8 @@ static bool getHitSphere(const Entity & source, const Entity & weapon, const EER
 /*!
  * VR: the NPC that the blade touched first in this frame, or nullptr. A dead one only if it touched no living one.
  */
-static Entity * findFirstStruckNpc(Entity & source, const Entity & weapon, const Vec3f (&base)[2], const Vec3f (&tip)[2]) {
+static Entity * findFirstStruckNpc(Entity & source, const Entity & weapon, Entity * targ,
+                                   const Vec3f (&base)[2], const Vec3f (&tip)[2]) {
 	
 	Entity * first = nullptr;
 	float firstTime = 0.f;
@@ -961,7 +964,7 @@ static Entity * findFirstStruckNpc(Entity & source, const Entity & weapon, const
 		
 		Sphere sphere;
 		std::vector<Entity *> content;
-		if(!getHitSphere(source, weapon, action, sphere) || !CheckEverythingInSphere(sphere, &source, nullptr, content)) {
+		if(!getHitSphere(source, weapon, action, sphere) || !CheckEverythingInSphere(sphere, &source, targ, content)) {
 			continue;
 		}
 		
@@ -1013,7 +1016,7 @@ bool ARX_EQUIPMENT_Strike_Check(Entity * io_source, Entity * io_weapon, float ra
 	// One swing hits one enemy: not several at once because they were touched in the same frame
 	Entity * struckNpc = nullptr;
 	if(struck && blade && !(flags & 1)) {
-		struckNpc = findFirstStruckNpc(*io_source, *io_weapon, base, tip);
+		struckNpc = findFirstStruckNpc(*io_source, *io_weapon, entities.get(targ), base, tip);
 	}
 	
 	EXCEPTIONS_LIST_Pos = 0;

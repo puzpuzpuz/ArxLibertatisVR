@@ -1252,7 +1252,7 @@ bool isNpcStaggered(const Entity & npc) {
 	
 	const GameDuration StaggerCooldown = 1500ms;
 	
-	if(!(npc.ioflags & IO_NPC)) {
+	if(!(npc.ioflags & IO_NPC) || npc._npcdata->m_staggerTime == 0) {
 		return false;
 	}
 	

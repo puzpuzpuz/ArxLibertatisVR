@@ -284,6 +284,7 @@ void updateWeaponSwing(Entity & io, Entity & weapon, WeaponType type, float dt) 
 		swing = Swing();
 		g_strikeWindow.clear();
 		g_pullBack.release();
+		g_struck.clear();
 		g_bladeSweep = BladeSweep();
 		return;
 	}
