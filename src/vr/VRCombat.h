@@ -100,7 +100,8 @@ void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices);
  * before the blow can hit. Only with the modern rules.
  *
  * If the weapon was just moved into the way (see vr::ParryTiming) the blow is parried, and the next hit of the player
- * is a riposte. Held in the way it only softens the blow, see getVRGuardedDamage.
+ * is a riposte. Held in the way it only softens the blow, see getVRGuardedDamage. Neither after the blade went past the
+ * player (see vr::isBladeComing), so that striking back after avoiding a blow hits the enemy.
  *
  * \return true if the blow is parried: stop it, see repelNpc
  */
@@ -110,8 +111,9 @@ void markVRWeaponArms(const Entity & io, std::vector<bool> & vertices);
 [[nodiscard]] float getVRGuardedDamage(const Entity & attacker, float damage);
 
 /*!
- * A blow at the player lands, with a weapon or without: was the shield raised towards the attacker just in time (see
- * vr::ShieldTiming)? Then it stops all of it, and the next hit of the player is a riposte. Only with the modern rules.
+ * A blow at the player lands, with a weapon or without: did the arm raise the shield towards the attacker just in time
+ * (see vr::ShieldMotion)? Then it stops all of it, and the next hit of the player is a riposte. Only with the modern
+ * rules.
  *
  * \param position Where it hits, can be nullptr
  * \return true if the blow is stopped, see repelNpc

@@ -89,6 +89,35 @@ struct Swing {
 		touch(motion);
 	}
 	
+	//! A new swing starts, after the point moved this far in this frame (m)
+	void start(float step) {
+		active = true;
+		hit = false;
+		hard = false;
+		armed = false;
+		slowTime = 0.f;
+		peakSpeed = speed;
+		distance = step;
+		hitMotion = glm::vec3(0.f);
+	}
+	
+	/*!
+	 * The weapon parried a blow while the tip moved like this: this movement hits no enemy anymore
+	 *
+	 * Also if it is not a swing yet: a slash parries as soon as it starts, and once it got faster it was a new swing that
+	 * could still hit.
+	 *
+	 * \return true if a swing starts with it
+	 */
+	bool parry(const glm::vec3 & motion) {
+		const bool starts = !active;
+		if(starts) {
+			start(glm::length(motion));
+		}
+		strike(motion);
+		return starts;
+	}
+	
 };
 
 /*!
@@ -117,13 +146,7 @@ inline bool updateSwing(Swing & swing, const glm::vec3 & position, float dt) {
 	
 	if(!swing.active) {
 		if(swing.speed > SwingStartSpeed) {
-			swing.active = true;
-			swing.hit = false;
-			swing.hard = false;
-			swing.slowTime = 0.f;
-			swing.peakSpeed = swing.speed;
-			swing.distance = step;
-			swing.hitMotion = glm::vec3(0.f);
+			swing.start(step);
 			return true;
 		}
 		return false;

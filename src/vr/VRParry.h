@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 
 #include <glm/glm.hpp>
 
@@ -131,6 +132,95 @@ private:
 	
 };
 
+//! Where the shield of the player is, from the eyes (cm, y points down)
+struct ShieldPose {
+	glm::vec3 center = glm::vec3(0.f);
+	glm::vec3 face = glm::vec3(0.f); //!< The direction it faces, away from the forearm it is strapped to
+};
+
+/*!
+ * Is the shield held up towards an enemy: in front of the player in its direction, raised, and facing it?
+ *
+ * \param target The chest of the enemy, from the eyes like the shield
+ */
+inline bool isShieldTowards(const ShieldPose & shield, const glm::vec3 & target) {
+	
+	const float MaxAngle = glm::radians(60.f); // Between the shield and the enemy, seen from the eyes
+	const float AboveEyes = 25.f; // cm: the top of the head
+	const float BelowEyes = 70.f; // cm: the stomach
+	const float MinFacing = 0.5f; // Cosine between the face of the shield and the direction to the enemy
+	
+	const glm::vec2 toTarget(target.x, target.z);
+	const glm::vec2 toShield(shield.center.x, shield.center.z);
+	if(glm::length(toTarget) < 1.f || glm::length(toShield) < 10.f
+	   || glm::dot(glm::normalize(toShield), glm::normalize(toTarget)) < std::cos(MaxAngle)) {
+		return false;
+	}
+	if(shield.center.y < -AboveEyes || shield.center.y > BelowEyes) {
+		return false;
+	}
+	
+	const glm::vec3 direction = target - shield.center;
+	return glm::length(direction) >= 1.f && glm::dot(shield.face, glm::normalize(direction)) >= MinFacing;
+}
+
+/*!
+ * How the arm moved the shield in the last moments
+ *
+ * A shield that is held up all the time also comes between the player and an enemy when the player turns, or when the
+ * enemy walks around the player. That is no raised shield, it would stop all of a blow without any timing. So the poses
+ * are relative to the body of the player, and all of them are compared with where the enemy is when its blow lands.
+ */
+class ShieldMotion {
+	
+public:
+	
+	static constexpr float Duration = 2.f; //!< s that are remembered, more than enough for ShieldTiming
+	
+	//! Call it once per frame with the pose, turned with the body
+	void add(float dt, const ShieldPose & pose) {
+		if(dt <= 0.f) {
+			return;
+		}
+		m_samples.push_back({ dt, pose });
+		float total = 0.f;
+		for(const Sample & sample : m_samples) {
+			total += sample.duration;
+		}
+		while(m_samples.size() > 1 && total - m_samples.front().duration >= Duration) {
+			total -= m_samples.front().duration;
+			m_samples.pop_front();
+		}
+	}
+	
+	//! Instead of \ref add if the pose is not known in this frame: it stays where it was
+	void hold(float dt) {
+		if(!m_samples.empty()) {
+			add(dt, ShieldPose(m_samples.back().pose));
+		}
+	}
+	
+	void clear() { m_samples.clear(); }
+	
+	//! \return when the shield was raised towards an enemy that is there now, see isShieldTowards
+	[[nodiscard]] ShieldTiming getTiming(const glm::vec3 & target) const {
+		ShieldTiming timing;
+		for(const Sample & sample : m_samples) {
+			timing.update(sample.duration, isShieldTowards(sample.pose, target));
+		}
+		return timing;
+	}
+	
+private:
+	
+	struct Sample {
+		float duration;
+		ShieldPose pose;
+	};
+	std::deque<Sample> m_samples;
+	
+};
+
 //! After a parry or a timed shield block: the next hit of the player within a moment is a critical one
 class Riposte {
 	
@@ -162,6 +252,34 @@ private:
 	float m_time = Time; // s since the parry
 	
 };
+
+/*!
+ * Could the blade of an enemy still hit the player if it goes on as it moved from the last frame (index 0) to this one
+ * (index 1)?
+ *
+ * A blow lasts for about half a second after its blade went past the player. A strike back at the enemy in this time
+ * often comes near that blade, and was taken as a parry: it did nothing to an enemy whose blow was avoided. Simulated
+ * with the strikes of the game, that was a quarter of the strikes back, with this rule it is about 2%, and as many blows
+ * that land can be parried as before.
+ *
+ * \param duration s from the last frame to this one, 0 if the blade is only known now
+ * \param head     Of the player
+ * \param feet     Below the player
+ */
+inline bool isBladeComing(const glm::vec3 (&base)[2], const glm::vec3 (&tip)[2], float duration, const glm::vec3 & head,
+                          const glm::vec3 & feet) {
+	
+	const float Ahead = 0.2f; // s
+	const float Reach = 50.f; // cm from the line between head and feet: nearly all blows land up to there
+	
+	float along = 0.f;
+	glm::vec3 closest;
+	const float before = std::sqrt(closestSegmentSegment(base[0], tip[0], head, feet, along, closest));
+	const float now = std::sqrt(closestSegmentSegment(base[1], tip[1], head, feet, along, closest));
+	const float speed = (duration > 0.f) ? (before - now) / duration : 0.f; // cm/s towards the player
+	
+	return now - speed * Ahead <= Reach;
+}
 
 /*!
  * Two blades that move from where they were in the last frame (index 0) to where they are now (index 1): do they come

@@ -152,6 +152,7 @@ public:
 		m_tip[0] = moved ? m_tip[1] : tip;
 		m_base[1] = base;
 		m_tip[1] = tip;
+		m_duration = moved ? float(gap) : 0.f;
 		m_time = time;
 		m_tracked = true;
 		return !moved;
@@ -161,11 +162,14 @@ public:
 	[[nodiscard]] const glm::vec3 & base(size_t frame) const { return m_base[frame]; }
 	//! Its farthest point from the hand
 	[[nodiscard]] const glm::vec3 & tip(size_t frame) const { return m_tip[frame]; }
+	//! \return how long it took to move from there to here (s), 0 in the first frame of a blow
+	[[nodiscard]] float duration() const { return m_duration; }
 	
 private:
 	
 	bool m_tracked = false;
 	double m_time = 0.0;
+	float m_duration = 0.f;
 	glm::vec3 m_base[2] = { glm::vec3(0.f), glm::vec3(0.f) };
 	glm::vec3 m_tip[2] = { glm::vec3(0.f), glm::vec3(0.f) };
 	
