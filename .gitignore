@@ -4,4 +4,8 @@
 !/.mailmap
 !/.travis.yml
 !/.github
+!/.agents
+!/.claude
+/.claude/*
+!/.claude/skills
 /build
