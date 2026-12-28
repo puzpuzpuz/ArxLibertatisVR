@@ -37,6 +37,7 @@
 #include "graphics/StereoView.h"
 #include "io/log/Logger.h"
 #include "vr/VRBodyTracking.h"
+#include "vr/VRCameraShot.h"
 #include "vr/VRControls.h"
 #include "vr/VRMath.h"
 #include "vr/VRSystem.h"
@@ -75,6 +76,7 @@ float g_bodyScale = 1.f; // scale of the player model to match the user's height
 bool g_snapBodyScale = true; // set the scale at once (the first frame, after loading), else it adapts slowly
 float g_crouchDrop = 0.f; // how far the view is lowered for crouching with a button (cm, y down)
 vr::ViewHeight g_viewHeight; // over steps, see getVRViewPosition
+vr::CameraShot g_cameraShot; // for the cameras of cutscenes, see prepareVRCamera
 const float ModelEyeHeight = 169.f; // eye height of the standing player model (human_base) above its feet, cm
 const float ModelHeight = 180.f; // height of the standing player model (the top of its head), cm
 const float MinCharacterHeight = 170.f; // cm, the player model is not scaled down further (seated play)
@@ -354,6 +356,7 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 		g_physicallyCrouching = false;
 		g_bodyTrackingNeedsReset = true;
 		g_lastBodyTrackingTime = 0;
+		g_cameraShot.reset();
 		g_recenterRequested = false;
 	}
 	g_referencePosition.y = g_standingHeight;
@@ -364,7 +367,10 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 	float heading;
 	Vec3f origin;
 	Vec3f originFromPlayer(0.f);
+	// Subtracted from the head and both hands. The body root was estimated and moved through collision before animation.
+	Vec2f consumedOffset = g_consumedOffset;
 	if(isPlayer) {
+		g_cameraShot.reset();
 		if(!g_playSpaceValid) {
 			g_playSpaceYaw = g_lastBodyYaw = player.angle.getYaw();
 			g_playSpaceValid = true;
@@ -420,15 +426,30 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 		originFromPlayer = origin - position;
 		origin = clampViewOrigin(origin, position);
 	} else {
-		// Scripted cameras: the camera defines the origin and heading
-		heading = cam.angle.getYaw();
+		/*
+		 * Scripted cameras: the camera defines the origin and heading. What it shows is where the user looks at each cut,
+		 * no matter how far the user has turned and walked since the view was recentered.
+		 * Dead, the view goes on from the player's own instead: the body has already turned and moved with the user.
+		 */
+		float userYaw;
+		if(&cam == &g_playerCamera) {
+			userYaw = g_playSpaceValid ? vr::wrapDegrees(cam.angle.getYaw() - g_playSpaceYaw) : 0.f;
+		} else {
+			vr::BodyObservation pose;
+			pose.orientation = g_referenceYawInverse * toQuat(views[0]->pose.orientation);
+			userYaw = vr::BodyTracking::headHeading(pose);
+			const Vec3f head = g_referenceYawInverse * (headStage - g_referencePosition);
+			consumedOffset = Vec2f(head.x, head.z);
+		}
+		g_cameraShot.update(&cam, cam.m_pos, cam.angle.getYaw(), userYaw, consumedOffset);
+		heading = MAKEANGLE(g_cameraShot.heading());
+		consumedOffset = g_cameraShot.offset();
 		origin = cam.m_pos;
 	}
 	const glm::mat3x3 body = glm::transpose(glm::mat3x3(toRotationMatrix(Anglef(0.f, heading, 0.f))));
 
-	// The body root was estimated and moved through collision before animation.
 	// Subtract exactly the same physical offset from the head and both hands.
-	Vec3f consumed = isPlayer ? Vec3f(g_consumedOffset.x, 0.f, g_consumedOffset.y) : Vec3f(0.f);
+	const Vec3f consumed(consumedOffset.x, 0.f, consumedOffset.y);
 	if(!isPlayer) {
 		g_bodyTrackingNeedsReset = true;
 		g_bodyHeadingLost = true;
