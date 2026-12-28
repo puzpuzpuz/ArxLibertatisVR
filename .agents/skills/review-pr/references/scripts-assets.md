@@ -33,5 +33,5 @@ ones that need the repair.
 - Sizes, offsets and formats in a file come from the player's disk. Check them against the file size and the limits of
   the device, without overflow.
 - If a converted file cannot be loaded, the original is used, and its size may differ.
-- `res::path::set_ext()` asserts on names with more than one dot, which only shows in debug builds.
+- `res::path::set_ext()` asserts on extensions with more than one dot (such as `.relief.ktx`), which only shows in debug builds.
 - A file that belongs to another one (relief map and texture) needs a check that both match.

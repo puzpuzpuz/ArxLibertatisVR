@@ -29,7 +29,7 @@ if [ -e "$build/CMakeCache.txt" ]; then
 fi
 
 names='CMAKE_TOOLCHAIN_FILE|CMAKE_BUILD_TYPE|CMAKE_FIND_ROOT_PATH|CMAKE_PREFIX_PATH|ANDROID_[A-Z_]+'
-names+='|[A-Za-z]+_ROOT_DIR|DXC_EXECUTABLE|OpenXR_(INCLUDE_DIR|LIBRARY)|USE_[A-Z0-9_]+|BUILD_[A-Z_]+|ICON_TYPE'
+names+='|[A-Za-z0-9_]+_ROOT_DIR|DXC_EXECUTABLE|OpenXR_(INCLUDE_DIR|LIBRARY)|USE_[A-Z0-9_]+|BUILD_[A-Z_]+|ICON_TYPE'
 
 settings=()
 while IFS= read -r line; do

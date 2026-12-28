@@ -46,7 +46,7 @@ one as C++17, which is used with older versions of Boost. `ninja` takes several 
 ```sh
 "$skill/scripts/configure-android.sh" "$main/build/android-arm64" "$pr" "$tmp/separate" -DUNITY_BUILD=OFF \
 	-DCXX_STD_VERSION=2017
-ninja -C "$tmp/separate" -k 0 CMakeFiles/arx.dir/src/game/NPC.cpp.o > "$tmp/separate.log"; grep error: "$tmp/separate.log"
+ninja -C "$tmp/separate" -k 0 CMakeFiles/arx.dir/src/game/NPC.cpp.o > "$tmp/separate.log" 2>&1; grep error: "$tmp/separate.log"
 ```
 
 Do the same with `-DUSE_OPENXR=OFF` added for changed files outside of `src/vr`.

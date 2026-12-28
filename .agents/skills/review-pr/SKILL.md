@@ -17,18 +17,20 @@ This repository is a fork, so `gh` can pick the upstream project. Always pass th
 
 ```sh
 repo=puzpuzpuz/ArxLibertatisVR
-gh pr view <N> -R $repo --json title,state,body,baseRefName,commits,files
-gh pr view <N> -R $repo --comments
-git fetch origin vr "+pull/<N>/head:refs/review/pr-<N>"
+gh pr view <N> -R $repo --json title,state,body,baseRefName,commits,files,comments,reviews
+gh api "repos/$repo/pulls/<N>/comments"    # inline review comments on diff lines
+base=vr                                    # use baseRefName if it is not vr
+git fetch origin "$base" "+pull/<N>/head:refs/review/pr-<N>"
 git worktree add --detach <temporary directory>/pr-<N> refs/review/pr-<N>
-git diff origin/vr...refs/review/pr-<N>     # use baseRefName if it is not vr
-# Only if something has to be compared with the base:
-git worktree add --detach <temporary directory>/base $(git merge-base origin/vr refs/review/pr-<N>)
+git diff "origin/$base...refs/review/pr-<N>"
+# Only if something has to be compared with the base (for an unmerged PR):
+git worktree add --detach <temporary directory>/base "$(git merge-base "origin/$base" refs/review/pr-<N>)"
 ```
 
 The worktree leaves the user's checkout and its untracked files alone. Remove the worktree and the ref when done. For a
-merged PR use `gh pr diff <N> -R $repo` instead of the last command: the history of `vr` was rewritten after the first
-ones, so the three-dot diff can contain changes of other PRs.
+merged PR use `gh pr diff <N> -R $repo` instead of `git diff`: `merge-base` against `origin/$base` does not give the
+pre-merge base once merged, and the history of `vr` was rewritten after the first PRs, so the three-dot diff can contain
+changes of other PRs.
 
 For a local branch, review `git diff origin/vr...<branch>` and also what is not committed yet.
 
