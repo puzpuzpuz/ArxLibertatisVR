@@ -429,11 +429,13 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 		/*
 		 * Scripted cameras: the camera defines the origin and heading. What it shows is where the user looks at each cut,
 		 * no matter how far the user has turned and walked since the view was recentered.
-		 * Dead, the view goes on from the player's own instead: the body has already turned and moved with the user.
+		 * Dead, the view goes on from the player's own instead: the body has already turned and moved with the user. Not
+		 * with full mouse control or after a cutscene, where the body did not follow the user: lined up like a camera.
 		 */
+		const bool dead = (&cam == &g_playerCamera);
 		float userYaw;
-		if(&cam == &g_playerCamera) {
-			userYaw = g_playSpaceValid ? vr::wrapDegrees(cam.angle.getYaw() - g_playSpaceYaw) : 0.f;
+		if(dead && g_playSpaceValid && g_trackingToWorld.valid && !isVRFullMouse()) {
+			userYaw = vr::wrapDegrees(cam.angle.getYaw() - g_playSpaceYaw);
 		} else {
 			vr::BodyObservation pose;
 			pose.orientation = g_referenceYawInverse * toQuat(views[0]->pose.orientation);
@@ -441,7 +443,8 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 			const Vec3f head = g_referenceYawInverse * (headStage - g_referencePosition);
 			consumedOffset = Vec2f(head.x, head.z);
 		}
-		g_cameraShot.update(&cam, cam.m_pos, cam.angle.getYaw(), userYaw, consumedOffset);
+		// The falling body is not a cut, however fast it falls
+		g_cameraShot.update(&cam, dead ? Vec3f(0.f) : cam.m_pos, cam.angle.getYaw(), userYaw, consumedOffset);
 		heading = MAKEANGLE(g_cameraShot.heading());
 		consumedOffset = g_cameraShot.offset();
 		origin = cam.m_pos;
