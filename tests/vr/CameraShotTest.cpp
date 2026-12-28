@@ -44,12 +44,12 @@ int main() {
 			// The user turned and walked before the cutscene
 			vr::CameraShot shot;
 			glm::vec3 walked(turned * 0.01f, 1.6f, -0.5f);
-			shot.update(&first, position, 30.f, turned, walked);
+			shot.update(&first, position, 30.f, turned, walked, dt);
 			check(between(viewYaw(shot, turned), 30.f) < 0.01f, "the view looks along the camera");
 			check(shot.offset() == walked, "the view is at the camera");
 			
 			// Looking around and walking during the shot moves the view
-			shot.update(&first, position, 30.f, turned + 40.f, walked + glm::vec3(0.2f, -0.1f, 0.f));
+			shot.update(&first, position, 30.f, turned + 40.f, walked + glm::vec3(0.2f, -0.1f, 0.f), dt);
 			check(between(viewYaw(shot, turned + 40.f), 70.f) < 0.01f, "the head looks around during a shot");
 			check(shot.offset() == walked, "the head moves during a shot");
 			
@@ -59,29 +59,40 @@ int main() {
 			for(int frame = 0; frame < 2 * hz; frame++) {
 				moving.x += 500.f * dt;
 				yaw = std::fmod(yaw + 170.f * dt, 360.f); // through 360 degrees
-				shot.update(&first, moving, yaw, turned + 40.f, walked);
+				shot.update(&first, moving, yaw, turned + 40.f, walked, dt);
 				check(between(viewYaw(shot, turned + 40.f), yaw + 40.f) < 0.01f, "the view turns with the camera");
 			}
 			
 			// Each kind of cut
 			float user = turned + 40.f;
 			glm::vec3 there(1.f, 1.15f, 2.f); // sat down since the last one: the height is lined up too
-			shot.update(&first, moving + glm::vec3(0.f, 0.f, 300.f), yaw, user, there);
+			shot.update(&first, moving + glm::vec3(0.f, 0.f, 300.f), yaw, user, there, dt);
 			check(between(viewYaw(shot, user), yaw) < 0.01f && shot.offset() == there, "a camera that jumps is a cut");
 			
 			user += 40.f;
 			moving.z += 300.f;
-			shot.update(&first, moving, yaw + 90.f, user, there);
+			shot.update(&first, moving, yaw + 90.f, user, there, dt);
 			check(between(viewYaw(shot, user), yaw + 90.f) < 0.01f, "a camera that turns to another target is a cut");
 			
 			user += 40.f;
-			shot.update(&second, moving, yaw + 90.f, user, there);
+			shot.update(&second, moving, yaw + 90.f, user, there, dt);
 			check(between(viewYaw(shot, user), yaw + 90.f) < 0.01f, "another camera is a cut");
 			
 			user += 40.f;
 			shot.reset();
-			shot.update(&second, moving, yaw + 90.f, user, there);
+			shot.update(&second, moving, yaw + 90.f, user, there, dt);
 			check(between(viewYaw(shot, user), yaw + 90.f) < 0.01f, "lined up again after a reset");
+			
+			// Looking aside during a hitch, then the shot is interrupted (cinematic, menu, headset taken off)
+			user += 40.f;
+			shot.update(&second, moving, yaw + 90.f, user, there, 0.5f);
+			check(between(viewYaw(shot, user), yaw + 130.f) < 0.01f, "a hitch is not a cut");
+			
+			user += 90.f;
+			there.x += 1.f;
+			shot.update(&second, moving, yaw + 90.f, user, there, 30.f);
+			check(between(viewYaw(shot, user), yaw + 90.f) < 0.01f && shot.offset() == there,
+			      "lined up again after an interruption");
 			
 		}
 		

@@ -32,8 +32,8 @@ namespace vr {
  * camera shows its subject straight ahead of itself: without this, a user who had turned around looked at the wall behind
  * the camera, and one who had walked or sat down was that far away from it (#34).
  *
- * The view is lined up when a camera is turned on and at each cut. In between the head looks around freely, and the view
- * turns and moves with the camera.
+ * The view is lined up when a camera is turned on, at each cut, and after an interruption of the shot. In between the head
+ * looks around freely, and the view turns and moves with the camera.
  */
 class CameraShot {
 	
@@ -42,6 +42,12 @@ public:
 	// More than this in one frame is a cut, no camera moves or turns that fast
 	static constexpr float CutDistance = 100.f; //!< cm
 	static constexpr float CutAngle = 20.f; //!< degrees
+	
+	/*!
+	 * After more than this without a frame (2D cinematic, menu, headset taken off) the user may have turned or walked
+	 * away meanwhile. Short hitches do not end a shot.
+	 */
+	static constexpr float MaxGap = 1.f; //!< s
 	
 	//! Line up the view in the next update
 	void reset() { m_valid = false; }
@@ -54,11 +60,12 @@ public:
 	 * \param cameraYaw  Where the camera looks (degrees)
 	 * \param userYaw    Where the user looks now, relative to the tracking space (degrees)
 	 * \param userOffset Where the head of the user is now in the tracking space
+	 * \param elapsed    The time since the last call (s)
 	 */
 	void update(const void * camera, const glm::vec3 & position, float cameraYaw,
-	            float userYaw, const glm::vec3 & userOffset) {
+	            float userYaw, const glm::vec3 & userOffset, float elapsed) {
 		
-		if(!m_valid || camera != m_camera || glm::distance(position, m_position) > CutDistance
+		if(!m_valid || elapsed > MaxGap || camera != m_camera || glm::distance(position, m_position) > CutDistance
 		   || std::abs(std::remainder(cameraYaw - m_cameraYaw, 360.f)) > CutAngle) {
 			m_userYaw = userYaw;
 			m_userOffset = userOffset;

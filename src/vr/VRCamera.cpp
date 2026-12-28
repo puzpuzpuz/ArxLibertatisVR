@@ -77,6 +77,7 @@ bool g_snapBodyScale = true; // set the scale at once (the first frame, after lo
 float g_crouchDrop = 0.f; // how far the view is lowered for crouching with a button (cm, y down)
 vr::ViewHeight g_viewHeight; // over steps, see getVRViewPosition
 vr::CameraShot g_cameraShot; // for the cameras of cutscenes, see prepareVRCamera
+XrTime g_lastCameraShotTime = 0; // of the last frame that was seen from one
 const float ModelEyeHeight = 169.f; // eye height of the standing player model (human_base) above its feet, cm
 const float ModelHeight = 180.f; // height of the standing player model (the top of its head), cm
 const float MinCharacterHeight = 170.f; // cm, the player model is not scaled down further (seated play)
@@ -446,8 +447,11 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 			pose.orientation = g_referenceYawInverse * toQuat(views[0]->pose.orientation);
 			userYaw = vr::BodyTracking::headHeading(pose);
 		}
+		const XrTime time = g_vr->getTrackingTime();
+		const float elapsed = float(time - g_lastCameraShotTime) * 1e-9f;
+		g_lastCameraShotTime = time;
 		// The falling body is not a cut, however fast it falls
-		g_cameraShot.update(&cam, dead ? Vec3f(0.f) : cam.m_pos, cam.angle.getYaw(), userYaw, head);
+		g_cameraShot.update(&cam, dead ? Vec3f(0.f) : cam.m_pos, cam.angle.getYaw(), userYaw, head, elapsed);
 		heading = MAKEANGLE(g_cameraShot.heading());
 		consumed = g_cameraShot.offset() - Vec3f(0.f, g_referencePosition.y, 0.f);
 		origin = cam.m_pos;
