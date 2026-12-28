@@ -368,7 +368,7 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 	Vec3f origin;
 	Vec3f originFromPlayer(0.f);
 	// Subtracted from the head and both hands. The body root was estimated and moved through collision before animation.
-	Vec2f consumedOffset = g_consumedOffset;
+	Vec3f consumed(g_consumedOffset.x, 0.f, g_consumedOffset.y);
 	if(isPlayer) {
 		g_cameraShot.reset();
 		if(!g_playSpaceValid) {
@@ -428,31 +428,32 @@ bool prepareVRCamera(Camera & cam, const Rect & viewport) {
 	} else {
 		/*
 		 * Scripted cameras: the camera defines the origin and heading. What it shows is where the user looks at each cut,
-		 * no matter how far the user has turned and walked since the view was recentered.
+		 * no matter how far the user has turned, walked, sat down or crouched since the view was recentered.
 		 * Dead, the view goes on from the player's own instead: the body has already turned and moved with the user. Not
 		 * with full mouse control or after a cutscene, where the body did not follow the user: lined up like a camera.
+		 * The height always is: the view of a user who crouched was under the floor once the body lay on it.
 		 */
 		const bool dead = (&cam == &g_playerCamera);
+		// Its height is the one in stage space: the standing height adapts during a shot
+		Vec3f head = g_referenceYawInverse * (headStage - Vec3f(g_referencePosition.x, 0.f, g_referencePosition.z));
 		float userYaw;
 		if(dead && g_playSpaceValid && g_trackingToWorld.valid && !isVRFullMouse()) {
 			userYaw = vr::wrapDegrees(cam.angle.getYaw() - g_playSpaceYaw);
+			head.x = g_consumedOffset.x;
+			head.z = g_consumedOffset.y;
 		} else {
 			vr::BodyObservation pose;
 			pose.orientation = g_referenceYawInverse * toQuat(views[0]->pose.orientation);
 			userYaw = vr::BodyTracking::headHeading(pose);
-			const Vec3f head = g_referenceYawInverse * (headStage - g_referencePosition);
-			consumedOffset = Vec2f(head.x, head.z);
 		}
 		// The falling body is not a cut, however fast it falls
-		g_cameraShot.update(&cam, dead ? Vec3f(0.f) : cam.m_pos, cam.angle.getYaw(), userYaw, consumedOffset);
+		g_cameraShot.update(&cam, dead ? Vec3f(0.f) : cam.m_pos, cam.angle.getYaw(), userYaw, head);
 		heading = MAKEANGLE(g_cameraShot.heading());
-		consumedOffset = g_cameraShot.offset();
+		consumed = g_cameraShot.offset() - Vec3f(0.f, g_referencePosition.y, 0.f);
 		origin = cam.m_pos;
 	}
 	const glm::mat3x3 body = glm::transpose(glm::mat3x3(toRotationMatrix(Anglef(0.f, heading, 0.f))));
 
-	// Subtract exactly the same physical offset from the head and both hands.
-	const Vec3f consumed(consumedOffset.x, 0.f, consumedOffset.y);
 	if(!isPlayer) {
 		g_bodyTrackingNeedsReset = true;
 		g_bodyHeadingLost = true;
@@ -712,7 +713,11 @@ void invalidateVRTracking() {
 }
 
 bool isVRPlayerView() {
-	return g_trackingToWorld.valid;
+	/*
+	 * Not in the first frame after death either, when the mapping is still the one of the player's own view: the body was
+	 * posed from the headset once more, and the view at its eyes (see ArxGame::handlePlayerDeath) had the lean twice
+	 */
+	return g_trackingToWorld.valid && player.lifePool.current > 0.f;
 }
 
 bool isVRPhysicallyCrouching() {

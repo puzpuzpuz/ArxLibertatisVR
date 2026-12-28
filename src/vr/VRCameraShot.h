@@ -30,7 +30,7 @@ namespace vr {
  *
  * The user may have turned and walked since the view was recentered. The player's own view accounts for that, but a
  * camera shows its subject straight ahead of itself: without this, a user who had turned around looked at the wall behind
- * the camera, and one who had walked was that far away from it (#34).
+ * the camera, and one who had walked or sat down was that far away from it (#34).
  *
  * The view is lined up when a camera is turned on and at each cut. In between the head looks around freely, and the view
  * turns and moves with the camera.
@@ -53,10 +53,10 @@ public:
 	 * \param position   The position of the camera
 	 * \param cameraYaw  Where the camera looks (degrees)
 	 * \param userYaw    Where the user looks now, relative to the tracking space (degrees)
-	 * \param userOffset Where the user is now in the tracking space (x, z)
+	 * \param userOffset Where the head of the user is now in the tracking space
 	 */
 	void update(const void * camera, const glm::vec3 & position, float cameraYaw,
-	            float userYaw, const glm::vec2 & userOffset) {
+	            float userYaw, const glm::vec3 & userOffset) {
 		
 		if(!m_valid || camera != m_camera || glm::distance(position, m_position) > CutDistance
 		   || std::abs(std::remainder(cameraYaw - m_cameraYaw, 360.f)) > CutAngle) {
@@ -74,8 +74,8 @@ public:
 	//! \return the yaw of the tracking space in the world, so that the user looked along the camera at the last cut
 	[[nodiscard]] float heading() const { return m_cameraYaw - m_userYaw; }
 	
-	//! \return the point of the tracking space (x, z) that is at the position of the camera
-	[[nodiscard]] const glm::vec2 & offset() const { return m_userOffset; }
+	//! \return the point of the tracking space that is at the position of the camera
+	[[nodiscard]] const glm::vec3 & offset() const { return m_userOffset; }
 	
 private:
 	
@@ -84,7 +84,7 @@ private:
 	glm::vec3 m_position = glm::vec3(0.f); //!< In the last update
 	float m_cameraYaw = 0.f; //!< In the last update
 	float m_userYaw = 0.f; //!< At the last cut
-	glm::vec2 m_userOffset = glm::vec2(0.f); //!< At the last cut
+	glm::vec3 m_userOffset = glm::vec3(0.f); //!< At the last cut
 	
 };
 

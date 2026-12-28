@@ -43,13 +43,13 @@ int main() {
 			
 			// The user turned and walked before the cutscene
 			vr::CameraShot shot;
-			glm::vec2 walked(turned * 0.01f, -0.5f);
+			glm::vec3 walked(turned * 0.01f, 1.6f, -0.5f);
 			shot.update(&first, position, 30.f, turned, walked);
 			check(between(viewYaw(shot, turned), 30.f) < 0.01f, "the view looks along the camera");
 			check(shot.offset() == walked, "the view is at the camera");
 			
 			// Looking around and walking during the shot moves the view
-			shot.update(&first, position, 30.f, turned + 40.f, walked + glm::vec2(0.2f, 0.f));
+			shot.update(&first, position, 30.f, turned + 40.f, walked + glm::vec3(0.2f, -0.1f, 0.f));
 			check(between(viewYaw(shot, turned + 40.f), 70.f) < 0.01f, "the head looks around during a shot");
 			check(shot.offset() == walked, "the head moves during a shot");
 			
@@ -65,7 +65,7 @@ int main() {
 			
 			// Each kind of cut
 			float user = turned + 40.f;
-			glm::vec2 there(1.f, 2.f);
+			glm::vec3 there(1.f, 1.15f, 2.f); // sat down since the last one: the height is lined up too
 			shot.update(&first, moving + glm::vec3(0.f, 0.f, 300.f), yaw, user, there);
 			check(between(viewYaw(shot, user), yaw) < 0.01f && shot.offset() == there, "a camera that jumps is a cut");
 			
