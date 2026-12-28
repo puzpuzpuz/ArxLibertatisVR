@@ -30,11 +30,12 @@ struct Camera;
 /*!
  * Prepare the active camera from the headset pose for the current VR frame
  *
- * The game camera position and yaw are used as the origin of the tracking space. Head movement relative to the
- * recenter pose is applied on top of that. A "center" camera covering both eyes is prepared for culling and
- * CPU-side projection, and the per-eye views are handed to \ref VRSystem for stereo rendering.
+ * The player's own view follows the head from the position and the heading of the player. The camera of a cutscene is
+ * where the user is and looks at each cut, and the head moves relative to that (see \ref vr::CameraShot). A "center"
+ * camera covering both eyes is prepared for culling and CPU-side projection, and the per-eye views are handed to
+ * \ref VRSystem for stereo rendering.
  *
- * \param cam      The game camera to use as the tracking origin
+ * \param cam      The player's camera or the one of a cutscene, set to the center camera
  * \param viewport The screen rectangle used for CPU-side projection (the window size)
  *
  * \return false if there is no VR frame to render, in which case the camera was not prepared
@@ -108,7 +109,7 @@ bool worldPoseToTracking(const Vec3f & worldPosition, const glm::quat & worldOri
 //! Project a world position to the window-sized screen of the last prepared VR frame
 bool worldToVRScreen(const Vec3f & position, Vec2f & screen);
 
-//! \return true if the last prepared VR frame was seen from the player (not a cutscene or other camera)
+//! \return true if the last prepared VR frame was seen from the player (not a cutscene or other camera), who is alive
 bool isVRPlayerView();
 
 //! Forget the mapping, e.g. when the game camera is not the player camera
