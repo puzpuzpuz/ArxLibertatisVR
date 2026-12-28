@@ -21,16 +21,16 @@ gh pr view <N> -R $repo --json title,state,body,baseRefName,commits,files,commen
 gh api --paginate "repos/$repo/pulls/<N>/comments"    # inline review comments on diff lines
 base=vr                                    # use baseRefName if it is not vr
 git fetch origin "$base" "+pull/<N>/head:refs/review/pr-<N>"
+from=origin/$base                          # if it is merged: from=$(gh api "repos/$repo/pulls/<N>" --jq .base.sha)
 git worktree add --detach <temporary directory>/pr-<N> refs/review/pr-<N>
-git diff "origin/$base...refs/review/pr-<N>"
-# Only if something has to be compared with the base (for an unmerged PR):
-git worktree add --detach <temporary directory>/base "$(git merge-base "origin/$base" refs/review/pr-<N>)"
+git diff "$from...refs/review/pr-<N>"
+# Only if something has to be compared with the base:
+git worktree add --detach <temporary directory>/base "$(git merge-base "$from" refs/review/pr-<N>)"
 ```
 
 The worktree leaves the user's checkout and its untracked files alone. Remove the worktree and the ref when done. For a
-merged PR use `gh pr diff <N> -R $repo` instead of `git diff`: `merge-base` against `origin/$base` does not give the
-pre-merge base once merged, and the history of `vr` was rewritten after the first PRs, so the three-dot diff can contain
-changes of other PRs.
+merged PR take the base from GitHub, as in the comment above. The history of `vr` was rewritten after #11, so for #2 to
+#11 the diff against `origin/vr` also contains the changes of other PRs.
 
 For a local branch, review `git diff origin/vr...<branch>` and also what is not committed yet.
 
@@ -120,6 +120,9 @@ need a state the game cannot reach. A failing Vulkan, OpenXR or file call does c
 
 Follow [references/checks.md](references/checks.md). Run what the change can break, and compare failures and warnings
 with the base, which has some of its own. Never write that something passed if it was not run on the reviewed commit.
+
+Building and testing runs code of the PR on this PC. If the PR is not from the user, first read what it changes in CMake
+files, `tests/` and `scripts/`.
 
 ## 7. Report
 

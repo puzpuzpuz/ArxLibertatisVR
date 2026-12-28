@@ -13,7 +13,8 @@ skill=<directory of this skill>
 
 ## VR tests
 
-Needed for changes in `src/vr`. They take a few seconds and need neither a headset nor OpenXR, only the GLM headers.
+Needed for changes in `src/vr` and `src/math/Segment.h`. They take a few seconds and need neither a headset nor OpenXR,
+only the GLM headers.
 
 ```sh
 glm=$(sed -n 's/^GLM_INCLUDE_DIR:[A-Z]*=//p' "$main/build/android-arm64/CMakeCache.txt")
@@ -34,8 +35,8 @@ Needed for every change in C++ code or shaders. It takes about a minute on a fas
 	&& cmake --build "$tmp/android" -j
 ```
 
-The script takes the dependencies from the existing build in the main checkout and makes sure that VR is included. If
-there is no such build, say that the PR was not compiled.
+The script takes the dependencies from the existing build in the main checkout and makes sure that VR and the item physics
+are included. If there is no such build, say that the PR was not compiled.
 
 For comparisons, configure and build `$base` in `$tmp/android-base` the same way. The build has warnings on `vr` too, so
 look there before calling one new.
@@ -56,7 +57,16 @@ Do the same in another directory with `-DUSE_OPENXR=OFF` added. For a single fil
 
 At `d908dbb07` four files on `vr` fail this way because of missing includes: `Dismemberment.cpp`, `Collisions.cpp`,
 `VRControls.cpp` and `SDL2Window.cpp`. Without OpenXR it is the same except for `VRControls.cpp`, which is left out then.
-These errors are not from the PR.
+An error that the PR adds to one of these files does not change this list. So build `$base` the same way in
+`$tmp/separate-base` with the log `$tmp/separate-base.log`, and compare the errors without paths and line numbers:
+
+```sh
+for tree in separate-base separate; do
+	grep 'error:' "$tmp/$tree.log" | sed -E 's#^.*/src/#src/#; s/:[0-9]+:[0-9]+:/:/' | sort > "$tmp/$tree.errors"
+done
+wc -l "$tmp"/*.errors     # an empty file means that the build did not run
+diff "$tmp/separate-base.errors" "$tmp/separate.errors"
+```
 
 None of these builds compile the Direct3D 11 and OpenGL code, or `_WIN32` and other parts that are not for Android. Read
 those parts, and list the Windows build as not checked.

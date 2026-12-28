@@ -4,14 +4,15 @@
 # Usage: configure-android.sh <known-good build dir> <source dir> <new build dir> [cmake options...]
 #
 # The source tree under review has no dependencies of its own, so they are taken from the CMakeCache.txt of a build that
-# works. Fails if the result has no VR support: CMake leaves out src/vr without an error if it does not find OpenXR.
-# After a failure the new directory cannot be built, and the script can be run again with the same one.
-# Add -DUSE_OPENXR=OFF to build without it on purpose, and -DUNITY_BUILD=OFF to compile each file on its own.
+# works. Fails if the result has no VR support or no item physics: CMake leaves out src/vr or a part of src/physics
+# without an error if it does not find OpenXR or Jolt. After a failure the new directory cannot be built, and the script
+# can be run again with the same one. Add -DUSE_OPENXR=OFF or -DUSE_JOLT=OFF to build without them on purpose, and
+# -DUNITY_BUILD=OFF to compile each file on its own.
 
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
-	sed -n '2,10s/^# \{0,1\}//p' "$0" >&2
+	sed -n '2,11s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 fi
 
@@ -19,6 +20,7 @@ cache=$1/CMakeCache.txt
 source=$2
 build=$3
 shift 3
+options=" $* "
 
 if [ ! -f "$cache" ]; then
 	echo "No such file: $cache" >&2
@@ -53,11 +55,16 @@ if ! cmake -S "$source" -B "$build" -G Ninja "${settings[@]}" "$@" > "$log" 2>&1
 fi
 sed -n '/^Configuration:/,/^$/p' "$log"
 
-case " $* " in
-	*" -DUSE_OPENXR=OFF "*) ;;
-	*) if ! grep -q 'VR (OpenXR)' "$log"; then
-		echo "Configured without VR: src/vr would not be compiled" >&2
+# Usage: require <cmake option> <name in the list of features> <sources that are left out without it>
+require() {
+	case "$options" in
+		*" -D$1=OFF "*) return ;;
+	esac
+	if ! grep -q -F "$2" "$log"; then
+		echo "Configured without $2: $3 would not be compiled" >&2
 		discard
 		exit 1
-	fi ;;
-esac
+	fi
+}
+require USE_OPENXR 'VR (OpenXR)' 'src/vr'
+require USE_JOLT 'physics (Jolt)' 'a part of src/physics'
