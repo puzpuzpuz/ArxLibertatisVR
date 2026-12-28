@@ -30,8 +30,8 @@ the base too: one had been failing on `vr` from before #17 until #21.
 Needed for every change in C++ code or shaders. It takes about a minute on a fast PC.
 
 ```sh
-"$skill/scripts/configure-android.sh" "$main/build/android-arm64" "$pr" "$tmp/android"
-cmake --build "$tmp/android" -j
+"$skill/scripts/configure-android.sh" "$main/build/android-arm64" "$pr" "$tmp/android" \
+	&& cmake --build "$tmp/android" -j
 ```
 
 The script takes the dependencies from the existing build in the main checkout and makes sure that VR is included. If
@@ -40,19 +40,23 @@ there is no such build, say that the PR was not compiled.
 For comparisons, configure and build `$base` in `$tmp/android-base` the same way. The build has warnings on `vr` too, so
 look there before calling one new.
 
-This is a unity build as C++20. To also find missing includes and code that needs C++20, compile the changed files one by
-one as C++17, which is used with older versions of Boost. `ninja` takes several files at once:
+This is a unity build as C++20. To also find missing includes and code that needs C++20, compile each file on its own as
+C++17, which is used with older versions of Boost. Compile all of them, as a changed header can break files that the PR
+does not touch. That takes less time than the unity build on a PC with many cores:
 
 ```sh
 "$skill/scripts/configure-android.sh" "$main/build/android-arm64" "$pr" "$tmp/separate" -DUNITY_BUILD=OFF \
-	-DCXX_STD_VERSION=2017
-ninja -C "$tmp/separate" -k 0 CMakeFiles/arx.dir/src/game/NPC.cpp.o > "$tmp/separate.log" 2>&1; grep error: "$tmp/separate.log"
+	-DCXX_STD_VERSION=2017 \
+	&& { ninja -C "$tmp/separate" -k 0 arx > "$tmp/separate.log" 2>&1; grep -E 'error:|^FAILED' "$tmp/separate.log"; }
+tail -n 1 "$tmp/separate.log"     # shows if it ran to the end
 ```
 
-Do the same with `-DUSE_OPENXR=OFF` added for changed files outside of `src/vr`.
+Do the same in another directory with `-DUSE_OPENXR=OFF` added. For a single file, replace `arx` with its object, such as
+`CMakeFiles/arx.dir/src/game/NPC.cpp.o`.
 
 At `d908dbb07` four files on `vr` fail this way because of missing includes: `Dismemberment.cpp`, `Collisions.cpp`,
-`VRControls.cpp` and `SDL2Window.cpp`. These errors are not from the PR.
+`VRControls.cpp` and `SDL2Window.cpp`. Without OpenXR it is the same except for `VRControls.cpp`, which is left out then.
+These errors are not from the PR.
 
 None of these builds compile the Direct3D 11 and OpenGL code, or `_WIN32` and other parts that are not for Android. Read
 those parts, and list the Windows build as not checked.

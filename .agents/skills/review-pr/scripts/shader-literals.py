@@ -4,7 +4,7 @@
 Usage: shader-literals.py [path to D3D11Shaders.h]
 
 MSVC accepts at most 16380 bytes in one string literal and 65535 bytes in adjacent ones joined together.
-Exits with 1 if a limit is exceeded.
+Exits with 1 if a limit is exceeded, or if there is a raw string literal that it cannot assign to a declaration.
 """
 
 import re
@@ -25,6 +25,7 @@ def main() -> int:
 
     checked = 0
     failed = False
+    counted = set()
     last_end = 0
     for decl in DECL.finditer(source):
         if decl.start() < last_end:
@@ -39,6 +40,7 @@ def main() -> int:
             raw = RAW_LITERAL.match(source, pos)
             if raw:
                 sizes.append(len(raw.group(2)))
+                counted.add(raw.start())
                 pos = raw.end()
                 continue
             break
@@ -50,6 +52,14 @@ def main() -> int:
         failed = failed or exceeded
         print(f"{name}: joined {sum(sizes)} of {MAX_JOINED}, "
               f"largest literal {max(sizes)} of {MAX_LITERAL}{'  TOO LONG' if exceeded else ''}")
+
+    # Do not pass what was not measured, such as a literal after an #if or in another kind of declaration
+    for raw in RAW_LITERAL.finditer(source):
+        if raw.start() not in counted:
+            line = source.count(b"\n", 0, raw.start()) + 1
+            print(f"{path}:{line}: literal of {len(raw.group(2))} bytes was not counted, extend this script",
+                  file=sys.stderr)
+            failed = True
 
     if not checked:
         print(f"No shader sources found in {path}", file=sys.stderr)

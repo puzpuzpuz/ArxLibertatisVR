@@ -5,12 +5,13 @@
 #
 # The source tree under review has no dependencies of its own, so they are taken from the CMakeCache.txt of a build that
 # works. Fails if the result has no VR support: CMake leaves out src/vr without an error if it does not find OpenXR.
+# After a failure the new directory cannot be built, and the script can be run again with the same one.
 # Add -DUSE_OPENXR=OFF to build without it on purpose, and -DUNITY_BUILD=OFF to compile each file on its own.
 
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
-	sed -n '2,9s/^# \{0,1\}//p' "$0" >&2
+	sed -n '2,10s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 fi
 
@@ -39,8 +40,15 @@ done < <(grep -E "^($names):[A-Z]+=." "$cache" | grep -v -E -- '-NOTFOUND$|:INTE
 
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
+
+# Without these files neither cmake --build nor ninja builds the directory by accident. There was no cache before.
+discard() {
+	rm -f "$build/CMakeCache.txt" "$build/build.ninja"
+}
+
 if ! cmake -S "$source" -B "$build" -G Ninja "${settings[@]}" "$@" > "$log" 2>&1; then
 	tail -n 40 "$log" >&2
+	discard
 	exit 1
 fi
 sed -n '/^Configuration:/,/^$/p' "$log"
@@ -49,6 +57,7 @@ case " $* " in
 	*" -DUSE_OPENXR=OFF "*) ;;
 	*) if ! grep -q 'VR (OpenXR)' "$log"; then
 		echo "Configured without VR: src/vr would not be compiled" >&2
+		discard
 		exit 1
 	fi ;;
 esac

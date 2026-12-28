@@ -8,8 +8,9 @@ same Vulkan renderer with other defaults, and Direct3D 11 or OpenGL.
 A change to the scene, the shaders or the post-processing has to be right in each of these that it can reach:
 
 - **Stereo:** multiview with a 2-layer image, side by side without multiview, one swapchain per eye, no VR at all.
-- **Scene pass** (`StereoPass*`): direct resolve, direct grading, offscreen. The offscreen one is used with bloom, cel
-  shading, a render scale below 1, or the desktop view.
+- **Scene pass** (`StereoPass*`): direct resolve, direct grading, offscreen, dynamic. The offscreen one is used with
+  bloom, cel shading, a render scale below 1, or the desktop view. The dynamic one has no `VkRenderPass2` and is used
+  without multiview or VR, or if the device does not support render pass 2.
 - **Bloom:** the mobile one, the desktop one, off. They mark the book and the panels in different ways.
 - **Foveation:** with a density map, without, and not supported by the device.
 - **Settings:** MSAA off, color grading off, cel shading on and off, pixel lighting, relief and highlights all off, and
